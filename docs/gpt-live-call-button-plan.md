@@ -1,66 +1,52 @@
-# Plan: Minimal OpenAI `gpt-live-1.1` Call Button in `wii-pt`
+# OpenAI `gpt-live-1.1` Call MVP & Camera Snapshot Architecture
 
-*Scope: Docs-only integration plan (no implementation yet). MVP goal: one Call/End button to talk live with `gpt-live-1.1` with zero context, full-duplex speaking/listening, and natural interruption.*
+*Status: Implemented in `wii-pt` (unverified against live OpenAI API or physical mic/webcam — see Section 6).*
 
 ## 1. Architecture & File Map
 
-Production (`deploy/worker.js` + `wrangler.jsonc`) serves the built Svelte app and `/api/health` behind a PIN cookie gate (`__Host-wii-session`) and does **not** run Express. Local dev (`apps/frontend/vite.config.ts`) proxies `/api` to `apps/backend/server.ts`. Both servers must expose the same tiny handshake route so the browser never holds `OPENAI_API_KEY`.
+Production (`deploy/worker.js` + `wrangler.jsonc`) serves the built Svelte app and `/api/*` behind the `__Host-wii-session` PIN cookie gate and does **not** run Express. Local dev (`apps/frontend/vite.config.ts`) proxies `/api` to `apps/backend/server.ts`. Both servers implement the same three narrow voice endpoints so `OPENAI_API_KEY` never enters the browser.
 
-| File | Planned Change |
+| File | Responsibility |
 |---|---|
-| `deploy/worker.js` | After the PIN cookie check, add `POST /api/voice/session` (Origin check, `VOICE_LIMIT`, 32 KB cap) → forwards SDP to `POST https://api.openai.com/v1/live/sessions` using `env.OPENAI_API_KEY`; add `POST /api/voice/hangup` → `POST /v1/live/sessions/{id}/hangup`. |
-| `wrangler.jsonc` | Add a `VOICE_LIMIT` rate-limit binding (e.g., 10 requests / 60s per IP) alongside `LOGIN_LIMIT`. |
-| `apps/backend/server.ts` | Add `express.json({ limit: "32kb" })` and matching `POST /api/voice/session` + `POST /api/voice/hangup` using `process.env.OPENAI_API_KEY` (returns `503` if unset) for local `npm run dev`. |
-| `apps/frontend/src/lib/voice.ts` *(new)* | Self-contained WebRTC client (`startCall`, `endCall`, state `idle \| connecting \| live`, error mapping, `AbortController`, generation counter, 10-min safety cap). |
-| `apps/frontend/src/App.svelte` | Add one Call/End button (independent of camera/pose), hidden `<audio autoplay playsinline>`, concise inline call status/error copy, and hook `endCall()` into `pagehide` and `onDestroy`. |
-| `docs/hosting.md` | Document `npx wrangler secret put OPENAI_API_KEY` (and optional `.env` / shell var for local dev). |
+| `deploy/worker.js` | PIN-gated `POST /api/voice/session`, `/api/voice/hangup`, and `/api/voice/snapshot` with `Origin` check, `VOICE_LIMIT`, strict JSON/MIME/size caps, and `Cache-Control: private, no-store`. |
+| `wrangler.jsonc` | Adds `VOICE_LIMIT` rate-limit binding (`20` req / `60s` per IP) alongside `LOGIN_LIMIT`. |
+| `apps/backend/server.ts` | Matching Express routes with per-IP rate limiting and size caps for local `npm run dev`. |
+| `apps/frontend/src/lib/voice.ts` | WebRTC client (`startCall`, `endCall`, `notifySnapshotOptIn`, `captureVideoFrame`), `oai-events` client-delegation handler, `AbortController`, generation counter, and 10-min auto-hangup. |
+| `apps/frontend/src/App.svelte` | Concise `Voice` section with one `Call` / `Cancel` / `End call` button, explicit `Allow camera snapshots` opt-in checkbox (default off), visible snapshot status, and hidden `<audio autoplay playsinline>`. Independent of Pose camera lifecycle. |
+| `docs/hosting.md` | Documents `OPENAI_API_KEY` secret and optional model override env vars. |
 
-## 2. OpenAI Live (`gpt-live-1.1`) Handshake & Audio Flow
+## 2. Voice + Narrow Camera Snapshot Protocol
 
-1. **Click-only mic permission:** On Call click (never on mount), request `navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })`.
-2. **WebRTC setup:** Create `RTCPeerConnection`, attach the mic track (`addTrack`), create the `"oai-events"` data channel, and bind `pc.ontrack` to `<audio autoplay playsinline>` (priming `.play()` inside the click gesture for iOS/Safari).
-3. **Protected server handshake:** Client creates SDP offer (`createOffer` → `setLocalDescription`) and `POST`s `{ sdp }` to `/api/voice/session` with an `AbortController`. Server calls OpenAI:
-   ```json
-   POST https://api.openai.com/v1/live/sessions
-   {
-     "session": {
-       "model": "gpt-live-1.1",
-       "wake_policy": { "type": "speech" },
-       "idle_timeout_s": 30
-     },
-     "transport": { "type": "webrtc", "sdp": "<client offer>" }
-   }
-   ```
-   **Zero context:** omit `instructions`, tools, delegation, webcam frames, and pose events. Server returns `{ sessionId: data.session.id, sdp: data.transport.sdp }`.
-4. **Live full-duplex & interruption:** Client applies `pc.setRemoteDescription({ type: "answer", sdp })` and enters `live` once `oai-events` opens / `session.started` arrives. `gpt-live-1.1` natively listens and speaks simultaneously over the WebRTC media tracks, distinguishing backchannels from true barge-in without client-side VAD or manual `response.cancel`.
+`gpt-live-1.1` is **audio + text only**—it does not accept image inputs directly. Visual questions use OpenAI's documented **Client Delegation** (`delegation: { type: "client" }`) paired with a narrow server-side vision endpoint:
 
-## 3. Hangup, Teardown & Error Recovery
+1. **Zero-context voice by default:** Clicking `Call` requests mic permission (`echoCancellation`, `noiseSuppression`, `autoGainControl`), creates an `RTCPeerConnection` + `"oai-events"` data channel, and `POST`s `{ sdp, allowSnapshots }` to `/api/voice/session`. The server calls `POST https://api.openai.com/v1/live/sessions` with `model: "gpt-live-1.1"`, `wake_policy: { type: "speech" }`, `idle_timeout_s: 30`, and `delegation: { type: "client" }`. When `allowSnapshots` is `false`, `instructions` is omitted completely.
+2. **Full-duplex & interruption:** `gpt-live-1.1` listens and speaks simultaneously over WebRTC media tracks and handles natural barge-in natively without client-side VAD or manual `response.cancel`.
+3. **On-demand still snapshot (opt-in only):**
+   - Enabling `Allow camera snapshots` sets a narrow delegation instruction (at call start, or mid-call via `session.instructions.append`) telling `gpt-live-1.1` to delegate only when the user asks what is visible on their webcam right now, and never to claim motion from a still.
+   - The client buffers recent user speech from `session.input_transcript.delta`.
+   - When `session.delegation.created` fires, the client checks both opt-in and live webcam state (`source === "camera"`). It **never** starts the webcam silently and **never** captures uploaded images or desktop screens; if opt-in or camera is off, it immediately replies via `session.commentary.append` explaining that to the model.
+   - Otherwise it captures **one fresh JPEG still** (≤768px wide, ≤350 KB `data:image/jpeg;base64,...`), shows `Inspecting 1 frame…` → `Snapshot sent (HH:MM:SS)` in the UI, and `POST`s `{ imageDataUrl, question }` to `/api/voice/snapshot`.
+   - The server strictly validates the base64 JPEG data URL (rejecting remote URLs or oversized payloads), never logs or stores the frame, and calls `POST https://api.openai.com/v1/responses` (`store: false`, `max_output_tokens: 120`, default `gpt-4.1-mini`) with a strict single-still prompt ("never claim to observe movement, speed, or repetition from a still image").
+   - The client feeds the returned 1–2 sentence description back via `session.commentary.append` (`delegation_id`) so `gpt-live-1.1` speaks it naturally.
 
-- **Prompt teardown (including mid-connect cancel):** One idempotent `endCall()` increments a generation counter (`callGen`), aborts the in-flight `fetch`, sends `{"type":"session.close"}` if `oai-events` is open, stops all mic tracks, closes `RTCPeerConnection`, pauses and clears `<audio>.srcObject`, and clears timers.
-- **Race protection:** If `POST /api/voice/session` resolves after `callGen` bumped (user clicked Cancel while OpenAI created the session), discard the answer and send a best-effort `POST /api/voice/hangup` (`keepalive: true`) so the orphaned session closes immediately.
-- **Error recovery:** Every failure (mic denied/missing/busy, `401` expired PIN cookie → reload prompt, `429` rate limit, `503` key missing, upstream/ICE disconnect) runs `endCall()`, shows one short plain-language message, and resets the button to `Call` for clean retry.
+## 3. Teardown, Ownership & Guardrails
 
-## 4. Cost & Abuse Guardrails
+- **Hangup & mid-connect cancel:** `endCall()` bumps `callGen`, aborts in-flight `fetch` calls, sends `session.close` if `oai-events` is open, stops mic tracks, closes `RTCPeerConnection`, clears `<audio>.srcObject`, and leaves the Pose camera untouched. If `/api/voice/session` resolves after cancellation, the client fires a best-effort `POST /api/voice/hangup` (`keepalive: true`) to close the orphaned session.
+- **Guardrails:** Worker PIN cookie (`401` JSON on `/api/*` when expired), `Origin === url.origin` check, `VOICE_LIMIT` (20 req/min/IP), body caps (32 KB SDP / 2 KB hangup / 384 KB snapshot), `idle_timeout_s: 30` standby billing, 10-min client auto-hangup, and `store: false` on vision calls.
 
-- **Access & rate limits:** Worker PIN cookie (`__Host-wii-session`) + strict `Origin === url.origin` check + `VOICE_LIMIT` (10 starts/min/IP) + 32 KB request cap.
-- **Billing caps:** `idle_timeout_s: 30` + `wake_policy: { type: "speech" }` drops idle billing from **$0.05/min** active to **$0.02/min** standby; client auto-hangs up at **10 min**; set a hard monthly spend limit on the OpenAI project.
+## 4. Required Keys & Model Access
 
-## 5. Manual Acceptance Checks (Once Implemented)
+- `OPENAI_API_KEY` (required): Worker secret (`npx wrangler secret put OPENAI_API_KEY`) or local shell env var; must have access to `POST /v1/live/sessions` (`gpt-live-1.1`) and `POST /v1/responses` (`gpt-4.1-mini`).
+- Optional overrides: `OPENAI_LIVE_MODEL` (default `gpt-live-1.1`), `OPENAI_VISION_MODEL` (default `gpt-4.1-mini`).
 
-1. **Idle privacy:** Page load triggers zero mic prompts and zero network calls to `/api/voice/*`.
-2. **Auth gate:** Unauthenticated `POST /api/voice/session` returns `401` on Cloudflare Worker.
-3. **Start & talk:** Clicking `Call` prompts for mic, connects in <3s, and plays live voice response.
-4. **Natural interruption:** Speaking over the assistant mid-sentence causes it to yield and respond to the interruption without echo-looping itself on laptop/phone speakers.
-5. **Cancel while connecting:** Clicking `Cancel` immediately after `Call` aborts handshake, releases the mic indicator, and plays zero audio.
-6. **Clean hangup & retry:** Clicking `End call` (or closing the tab) stops audio immediately, releases the mic indicator, and allows starting a second call cleanly; camera/pose demo remains unaffected.
+## 5. Remaining Live Checks (Not Yet Run)
 
-## 6. Prerequisites & Unverified Items (Do Not Assume)
-
-- **OpenAI API key & `gpt-live-1.1` entitlement:** Requires an OpenAI project key with `POST /v1/live/sessions` and `gpt-live-1.1` enabled (not verified in this repo); also confirm on first live call whether omitting `instructions` and `audio.output.voice` is accepted or needs an explicit default voice (e.g., `"marin"`).
-- **Live hosting secret & binding:** Requires deploying `wrangler.jsonc` (`VOICE_LIMIT`) and setting `OPENAI_API_KEY` on the Cloudflare Worker (`wrangler secret put OPENAI_API_KEY`) for HTTPS testing.
-- **Real-device audio check:** Requires testing speakerphone echo cancellation and Safari/iOS WebRTC autoplay on an actual phone and laptop (cannot be verified in headless tests).
+1. **Live OpenAI entitlement & handshake:** Verify `POST /v1/live/sessions` accepts `gpt-live-1.1` with omitted `instructions`/`voice` (or set an explicit voice if the live API requires one).
+2. **Real-device audio & interruption:** On a real laptop and phone over HTTPS, verify clicking `Call` prompts for mic, audio plays on iOS/Safari, and speaking mid-sentence interrupts cleanly without speakerphone echo loops.
+3. **Live camera snapshot flow:** With `Start camera` active and `Allow camera snapshots` checked, ask *"What is my hand doing?"*—verify `Snapshot sent` appears, the answer describes only the single still frame (no fabricated motion), and unchecking the box or turning the camera off prevents any frame upload.
+4. **Mid-connect cancel & hangup:** Click `Call` then `Cancel` immediately (no audio plays, mic indicator clears); hang up an active call while camera is running (mic clears, Pose tracking keeps running).
 
 ## Primary Sources
 
-- OpenAI Live API & WebRTC (`POST /v1/live/sessions`, `gpt-live-1.1`, `session.close`, `hangup`, `idle_timeout_s` / `wake_policy`): `https://platform.openai.com/docs/guides/realtime` · `https://platform.openai.com/docs/api-reference/live`
-- Repo context: `deploy/worker.js`, `wrangler.jsonc`, `apps/backend/server.ts`, `apps/frontend/src/App.svelte`, `docs/hosting.md`
+- OpenAI Live API (`POST /v1/live/sessions`, `gpt-live-1.1`, client delegation `session.delegation.created` / `session.commentary.append` / `session.instructions.append` / `session.input_transcript.delta`, `hangup`, `idle_timeout_s`): `https://platform.openai.com/docs/guides/realtime` · `https://platform.openai.com/docs/api-reference/live`
+- OpenAI Responses API (`POST /v1/responses`, `input_image` base64 JPEG): `https://platform.openai.com/docs/api-reference/responses`

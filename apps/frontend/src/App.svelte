@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import type { NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
   import { createTracker, drawPose, setMode, summarize, type PoseSummary, type Tracker } from "./lib/pose";
+  import { captureVideoFrame, createVoiceController, type VoiceState } from "./lib/voice";
 
   type Source = "idle" | "camera" | "image";
   interface Problem {
@@ -54,11 +55,30 @@
   let delegate = $state<string | null>(null);
   let mirrored = $state(true);
   let ratio = $state(16 / 9);
+  let allowSnapshots = $state(false);
+  let voice = $state<VoiceState>({ phase: "idle", detail: null, error: null, snapshotStatus: null });
 
   let video: HTMLVideoElement;
   let image: HTMLImageElement;
   let canvas: HTMLCanvasElement;
   let fileInput: HTMLInputElement;
+  let voiceAudio: HTMLAudioElement;
+
+  const voiceController = createVoiceController({
+    onChange: (next) => {
+      voice = next;
+    },
+    captureFrame: () => (source === "camera" ? captureVideoFrame(video) : null),
+    isSnapshotsAllowed: () => allowSnapshots,
+  });
+
+  function toggleCall() {
+    if (voice.phase === "idle") {
+      void voiceController.startCall();
+    } else {
+      voiceController.endCall();
+    }
+  }
 
   let stream: MediaStream | null = null;
   let imageUrl: string | null = null;
@@ -289,11 +309,13 @@
   }
 
   function teardown() {
+    voiceController.endCall();
     reset();
     discardTracker();
   }
 
   onMount(() => {
+    voiceController.attachAudio(voiceAudio);
     // Keeps the canvas bitmap matched to its on-screen box, so landmarks stay registered to the media.
     const observer = new ResizeObserver(() => {
       const density = window.devicePixelRatio || 1;
@@ -411,6 +433,49 @@
         </div>
       </div>
 
+      <section class="voice" aria-label="Voice call">
+        <h2 class="strip">
+          <span class="mark" class:on={voice.phase === "live"} class:alert={Boolean(voice.error)} aria-hidden="true"></span>
+          <span>Voice</span>
+          <span class="rule" aria-hidden="true"></span>
+          <span>{voice.phase === "live" ? voice.detail ?? "Live" : voice.phase === "connecting" ? voice.detail ?? "Connecting" : "Off"}</span>
+        </h2>
+        <div class="voice-row">
+          <button class:primary={voice.phase === "idle"} type="button" onclick={toggleCall}>
+            {#if voice.phase === "idle"}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4.2 2.5h2.3l1 3-1.4 1.1a8.2 8.2 0 0 0 3.3 3.3l1.1-1.4 3 1v2.3a1.2 1.2 0 0 1-1.2 1.2A9.8 9.8 0 0 1 3 3.7a1.2 1.2 0 0 1 1.2-1.2z" />
+              </svg>
+              Call
+            {:else if voice.phase === "connecting"}
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+              Cancel
+            {:else}
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4.5" y="4.5" width="7" height="7" /></svg>
+              End call
+            {/if}
+          </button>
+          <label class="optin">
+            <input
+              type="checkbox"
+              bind:checked={allowSnapshots}
+              onchange={() => voiceController.notifySnapshotOptIn(allowSnapshots)}
+            />
+            <span>Allow camera snapshots</span>
+          </label>
+        </div>
+        {#if voice.error}
+          <p class="voice-msg alert" role="alert">{voice.error}</p>
+        {:else if voice.snapshotStatus}
+          <p class="voice-msg" aria-live="polite">{voice.snapshotStatus}</p>
+        {:else if voice.phase === "idle" && voice.detail}
+          <p class="voice-msg" aria-live="polite">{voice.detail}</p>
+        {:else if allowSnapshots && source !== "camera"}
+          <p class="voice-msg">Snapshots only work when the live camera is running.</p>
+        {/if}
+        <audio bind:this={voiceAudio} autoplay playsinline></audio>
+      </section>
+
       <section class="readout">
         <h2 class="strip">
           <span>Visibility</span>
@@ -446,7 +511,7 @@
     </aside>
 
     <footer class="note">
-      <p>MediaPipe Pose Landmarker (lite) runs on this device. Camera frames and uploaded images never leave your browser.</p>
+      <p>MediaPipe Pose Landmarker (lite) runs on this device. Camera frames stay local unless you opt in to on-demand voice snapshots.</p>
     </footer>
   </main>
 </div>
@@ -792,6 +857,44 @@
   .hint strong {
     color: var(--ink);
     font-weight: 500;
+  }
+
+  .voice {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .voice-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+
+  .optin {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .optin input {
+    accent-color: var(--ink);
+    margin: 0;
+  }
+
+  .voice-msg {
+    margin: 0.625rem 0 0;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+
+  .voice-msg.alert {
+    color: var(--alert);
   }
 
   .note {
