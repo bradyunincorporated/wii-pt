@@ -1,0 +1,63 @@
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./fonts/figtree-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-500-latin.woff2") format("woff2");
+}
+
+:root {
+  --bg: oklch(0.972 0.007 258);
+  --surface: oklch(0.995 0.002 258);
+  --ink: oklch(0.25 0.03 262);
+  --muted: oklch(0.46 0.03 262);
+  --line: oklch(0.895 0.014 258);
+  --accent: oklch(0.5 0.19 262);
+  --accent-strong: oklch(0.42 0.18 262);
+  --accent-soft: oklch(0.962 0.022 258);
+  --accent-line: oklch(0.86 0.055 258);
+  --stage: oklch(0.17 0.015 262);
+  --stage-ink: oklch(0.95 0.01 258);
+  --stage-muted: oklch(0.76 0.02 258);
+  --live: oklch(0.44 0.12 152);
+  --live-soft: oklch(0.955 0.05 152);
+  --live-line: oklch(0.72 0.14 152);
+  --sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+}
+
+::selection {
+  background: oklch(0.86 0.09 258);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
