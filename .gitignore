@@ -3,3 +3,6 @@ dist/
 .env
 .env.local
 apps/frontend/public/mediapipe/
+
+.wrangler/
+.dev.vars
