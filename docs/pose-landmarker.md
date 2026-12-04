@@ -19,8 +19,8 @@ Everything is processed on the device. Camera frames and uploaded images are nev
 | --- | --- | --- | --- |
 | `@mediapipe/tasks-vision` (JavaScript API and WebAssembly runtime) | 1.3.0 | npm package, built from https://github.com/google-ai-edge/mediapipe | Apache-2.0 |
 | Pose Landmarker model, lite, float16 | 1 | https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task, documented at https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker | Apache-2.0, stated on Google's "BlazePose GHUM 3D" model card linked from that page |
-| Figtree typeface | variable, latin subset | Google Fonts | SIL Open Font License 1.1 |
-| JetBrains Mono typeface | 500, latin subset | Google Fonts | SIL Open Font License 1.1 |
+| Geist typeface | variable, latin subset | Google Fonts | SIL Open Font License 1.1 |
+| Geist Mono typeface | variable, latin subset | Google Fonts | SIL Open Font License 1.1 |
 
 The model is not committed. `npm run assets` (run automatically before `npm run dev` and `npm run build`) downloads it once, checks it against a pinned SHA-256, and copies the WebAssembly runtime out of `node_modules`, both into `apps/frontend/public/mediapipe/`. The app then loads them from its own origin, so nothing is fetched from a third party while it runs.
 
