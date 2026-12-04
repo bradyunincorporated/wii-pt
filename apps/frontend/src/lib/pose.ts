@@ -85,8 +85,8 @@ export function summarize(landmarks: NormalizedLandmark[], worldJoints: number):
   };
 }
 
-const LINE = "oklch(0.62 0.19 258)";
-const JOINT_FILL = "oklch(0.99 0.01 258)";
+const INK = "oklch(0.98 0 0)";
+const EDGE = "oklch(0.13 0 0)";
 
 /** Draws one pose onto a canvas whose box matches the media it overlays. */
 export function drawPose(canvas: HTMLCanvasElement, landmarks: NormalizedLandmark[] | null): void {
@@ -100,28 +100,33 @@ export function drawPose(canvas: HTMLCanvasElement, landmarks: NormalizedLandmar
   const scale = canvas.clientWidth ? width / canvas.clientWidth : 1;
   const opacity = (landmark: NormalizedLandmark) => 0.25 + 0.75 * Math.min(1, Math.max(0, landmark.visibility ?? 0));
 
-  context.lineCap = "round";
-  context.lineWidth = 2.5 * scale;
-  context.strokeStyle = LINE;
-  for (const { start, end } of PoseLandmarker.POSE_CONNECTIONS) {
-    const from = landmarks[start];
-    const to = landmarks[end];
-    if (!from || !to) continue;
-    context.globalAlpha = Math.min(opacity(from), opacity(to));
-    context.beginPath();
-    context.moveTo(from.x * width, from.y * height);
-    context.lineTo(to.x * width, to.y * height);
-    context.stroke();
+  // Each bone is a light line over a dark one, so it reads on bright and dark footage alike.
+  context.lineCap = "butt";
+  for (const [color, weight] of [[EDGE, 4], [INK, 2]] as const) {
+    context.strokeStyle = color;
+    context.lineWidth = weight * scale;
+    for (const { start, end } of PoseLandmarker.POSE_CONNECTIONS) {
+      const from = landmarks[start];
+      const to = landmarks[end];
+      if (!from || !to) continue;
+      context.globalAlpha = Math.min(opacity(from), opacity(to));
+      context.beginPath();
+      context.moveTo(from.x * width, from.y * height);
+      context.lineTo(to.x * width, to.y * height);
+      context.stroke();
+    }
   }
 
-  context.lineWidth = 1.5 * scale;
-  context.fillStyle = JOINT_FILL;
+  const half = 3 * scale;
+  context.lineWidth = scale;
+  context.fillStyle = INK;
+  context.strokeStyle = EDGE;
   for (const landmark of landmarks) {
+    const x = Math.round(landmark.x * width);
+    const y = Math.round(landmark.y * height);
     context.globalAlpha = opacity(landmark);
-    context.beginPath();
-    context.arc(landmark.x * width, landmark.y * height, 3.25 * scale, 0, Math.PI * 2);
-    context.fill();
-    context.stroke();
+    context.fillRect(x - half, y - half, half * 2, half * 2);
+    context.strokeRect(x - half - scale / 2, y - half - scale / 2, half * 2 + scale, half * 2 + scale);
   }
   context.globalAlpha = 1;
 }
