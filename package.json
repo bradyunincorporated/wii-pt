@@ -1,0 +1,29 @@
+{
+  "name": "wii-pt",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "tsx watch apps/backend/server.ts",
+    "dev:web": "vite apps/frontend",
+    "build": "tsc -p apps/backend && vite build apps/frontend",
+    "start": "node dist/backend/server.js"
+  },
+  "dependencies": {
+    "effect": "^3.22.6",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "concurrently": "^10.1.0",
+    "svelte": "^5.60.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}
