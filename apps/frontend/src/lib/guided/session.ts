@@ -489,8 +489,9 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     const voiceSettled = settings.talkWithCoach
       ? Promise.race([
           new Promise<void>((resolve) => {
-            voiceWaiters.push(resolve);
+            // Starting a call first clears any old one, which must not count as this call settling.
             void voice.startCall();
+            voiceWaiters.push(resolve);
           }),
           voiceTooSlow(mine),
         ])

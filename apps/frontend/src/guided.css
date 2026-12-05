@@ -681,6 +681,12 @@ h2 {
   pointer-events: none;
 }
 
+/* Out of the flow, so the drawing surface's own size can never stretch the layer it is fitted to. */
+.arm-guide canvas {
+  position: absolute;
+  inset: 0;
+}
+
 .frame video {
   object-fit: cover;
 }
