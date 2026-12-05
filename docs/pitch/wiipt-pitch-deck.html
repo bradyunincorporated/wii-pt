@@ -210,32 +210,32 @@
   }
   .index-val b { color: var(--dark-ink); font-weight: 600; }
 
-  /* Slide 5: Clear Boundaries (Asymmetric Split) */
-  .boundary-grid {
+  /* Slide 5: Value Story & Regulated Vision (Clean 3-Column Editorial) */
+  .value-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 104px;
-    margin-top: 72px;
-    padding-top: 52px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 64px;
+    margin-top: 64px;
+    padding-top: 48px;
     border-top: 1.5px solid var(--rule);
     flex: 1;
   }
-  .boundary-lead {
+  .value-lead {
     font-family: 'Newsreader', Georgia, serif;
     font-optical-sizing: auto;
-    font-size: 52px;
-    line-height: 1.14;
+    font-size: 46px;
+    line-height: 1.12;
     letter-spacing: -0.02em;
     color: var(--ink);
   }
-  .boundary-col.future .boundary-lead { color: var(--signal); }
-  .boundary-body {
-    font-size: 27px;
-    line-height: 1.52;
+  .value-col.accent .value-lead { color: var(--signal); }
+  .value-body {
+    font-size: 25px;
+    line-height: 1.5;
     color: var(--ink-soft);
-    margin-top: 24px;
-    max-width: 680px;
+    margin-top: 20px;
   }
+  .value-body b { color: var(--ink); font-weight: 600; }
 
   /* Slide 6: Demo Handoff (Pure Cinema) */
   .demo-center {
@@ -393,11 +393,11 @@
         </p>
       </div>
       <div>
-        <p class="editorial-quote">In the clinic, a therapist watches every rep.<br><br>At home, you get a piece of <em>paper</em>.</p>
+        <p class="editorial-quote">Therapists are bottlenecked by weekly visits.<br><br>Recovery shouldn't wait for the next <em>appointment</em>.</p>
       </div>
     </div>
     <p class="foot">Sources: AAOS Rotator Cuff CPG (Aug 2025, visits); AAOS OrthoInfo / ASES; Pathak et al., JAAOS Global (2021 AHRQ HCUP-NASS hospital-owned facilities, excludes freestanding ASCs).</p>
-    <aside>~15 seconds. "Every year in the United States, there are roughly 4.5 million doctor visits for shoulder pain, nearly 2 million people for rotator cuff tears alone, and hundreds of thousands of outpatient shoulder surgeries. In the clinic, a therapist watches every rep. Back home, you get a printed sheet of exercises and guess whether you're doing them right."</aside>
+    <aside>~15 seconds. "Every year in the United States, there are roughly 4.5 million doctor visits for shoulder pain, nearly 2 million people for rotator cuff tears alone, and hundreds of thousands of outpatient shoulder surgeries. Today, physical therapists are bottlenecked by weekly clinic visits, while patients spend hours, travel, and money coming back into the office just to be checked and moved forward."</aside>
   </section>
 
   <!-- SLIDE 3: THE MOVEMENT -->
@@ -474,21 +474,25 @@
     <aside>~18 seconds. "wiipt runs pose tracking locally in your browser, so no video leaves your laptop. After a quick standing baseline, it tracks rep timing, arm elevation, and a shoulder-rise proxy for shrugging. Just as importantly, it abstains when your head tilts, your ears are blocked, or frames drop, instead of guessing. You can also toggle on a 3D coach, target arcs, an illustrative muscle guide, or live voice conversation."</aside>
   </section>
 
-  <!-- SLIDE 5: CLEAR BOUNDARIES -->
+  <!-- SLIDE 5: VALUE STORY & REGULATED VISION -->
   <section id="vision">
-    <h2>Practice feedback today.<br><em>Therapist-guided</em> progression next.</h2>
-    <div class="boundary-grid">
-      <div class="boundary-col">
-        <p class="boundary-lead">Today: standing side arm raise, measured honestly.</p>
-        <p class="boundary-body">Personal baseline and observational cues in your browser. Never clinical goniometry or autonomous clearance.</p>
+    <h2>Start with a therapist.<br><em>Fast-track</em> recovery at home.</h2>
+    <div class="value-grid">
+      <div class="value-col">
+        <p class="value-lead">PT sets the plan</p>
+        <p class="value-body">We don't replace therapists. Your PT prescribes the plan and loads it into wiipt, turning weekly clinic visits into a <b>start and endpoint</b>.</p>
       </div>
-      <div class="boundary-col future">
-        <p class="boundary-lead">Next: clinicians decide what unlocks.</p>
-        <p class="boundary-body">Share concise rep summaries between clinic visits so licensed physical therapists guide load, progression, and new movements.</p>
+      <div class="value-col">
+        <p class="value-lead">Therapy from anywhere</p>
+        <p class="value-body">Patients save travel, time, and office costs while every therapist serves <b>far more patients</b>.</p>
+      </div>
+      <div class="value-col accent">
+        <p class="value-lead">Class II clinical path</p>
+        <p class="value-body">Long term, pursue <b>FDA Class II</b> validation so wiipt makes clinical progression decisions faster and more effectively.</p>
       </div>
     </div>
-    <p class="foot">Built to support, not replace, licensed physical therapists.</p>
-    <aside>~10 seconds. "Today's prototype focuses on observational practice feedback for one movement, not clinical measurement or autonomous clearance. Long term, we want to share clean rep summaries with your physical therapist so they can guide what you unlock next."</aside>
+    <p class="foot">Today's prototype demonstrates local standing side arm raise tracking only · Not yet clinically validated or FDA-cleared.</p>
+    <aside>~20 seconds. "We don't replace therapists. You go to a PT for your care plan, load it into wiipt, and turn weekly clinic visits into a clear start and endpoint. Patients fast-track personalized recovery from anywhere without the travel and office costs, and every therapist can serve far more people. Long term, our path is an FDA Class II medical device so the software can make validated clinical progression decisions faster and more effectively."</aside>
   </section>
 
   <!-- SLIDE 6: LIVE DEMO HANDOFF -->
