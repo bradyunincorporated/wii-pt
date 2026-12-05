@@ -583,10 +583,6 @@
             <Icon name={sight.ok ? "eye" : "eye-off"} size={20} />
             {view.cameraProblem ? "Camera off" : sight.text}
           </span>
-          <span class="pill muted">
-            <Icon name="shield" size={20} />
-            {sendsPhoto ? "A photo is sent only when you ask" : "Picture stays on this device"}
-          </span>
         </div>
 
         {#if view.cameraProblem}
