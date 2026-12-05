@@ -1,24 +1,22 @@
+import {
+  DEFAULT_OPENAI_BASE,
+  MAX_HANGUP_BODY,
+  MAX_SDP_BODY,
+  MAX_THINK_BODY,
+  SESSION_ID_RE,
+  THINKING_TIMEOUT_MS,
+  buildLiveSessionRequest,
+  buildThinkingRequest,
+  extractResponseText,
+  parseThinkInput,
+  resolveThinkingConfig,
+  servedServiceTier,
+  validateSdpOffer,
+} from '../shared/voice-core.js';
+
 const cookie = '__Host-wii-session';
 const week = 7 * 24 * 3600;
 const privateHeaders = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
-const OPENAI_BASE = 'https://api.openai.com';
-const DEFAULT_LIVE_MODEL = 'gpt-live-1.1';
-const DEFAULT_VISION_MODEL = 'gpt-6.1-terra';
-const MAX_SDP_BODY = 32 * 1024;
-const MAX_HANGUP_BODY = 2 * 1024;
-const MAX_SNAPSHOT_BODY = 384 * 1024;
-const MAX_IMAGE_DATA_URL = 360_000;
-const SESSION_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
-const JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
-
-const SNAPSHOT_DELEGATION_INSTRUCTIONS =
-  'Only when the user asks what you can see on their webcam right now, delegate to the client to inspect one still webcam frame. Never claim to observe motion from a single still frame. For all other conversation, answer directly without delegating.';
-
-const COACHING_SESSION_INSTRUCTIONS =
-  'Proactive movement coaching is enabled. Stay silent while the user exercises unless directly addressed or given session commentary to speak. Keep spoken coaching cues under 10 words, calm, and purely observational from provided measurements. Never diagnose, judge pain or safety, claim clinical test equivalence, or suggest progression. If the user mentions pain, dizziness, or unsteadiness, tell them calmly to stop and rest.';
-
-const VISION_INSTRUCTIONS =
-  "You are inspecting ONE still webcam frame captured on demand. Answer the user's question in 1-2 short, plain sentences using only what is clearly visible in this single frame. Never claim to observe movement, speed, or repetition from a still image. If the relevant part is out of frame or unclear, say so plainly.";
 
 function gate(message = '', status = 401) {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unlock wii-pt</title><style>body{font:1.1rem system-ui;max-width:23rem;margin:15vh auto;padding:1rem}input,button{font:inherit;padding:.6rem;margin:.4rem 0}label{display:block}</style><h1>wii-pt</h1><form method="post" action="/unlock"><label for="pin">Team PIN</label><input id="pin" name="pin" type="password" inputmode="numeric" maxlength="12" required><button>Unlock</button></form><p>${message}</p></html>`, {status, headers: {...privateHeaders, 'content-type':'text/html;charset=utf-8', 'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"}});
@@ -44,19 +42,9 @@ async function readJsonBody(req, maxBytes) {
   }
 }
 
-function extractResponseText(payload) {
-  if (typeof payload?.output_text === 'string' && payload.output_text.trim()) {
-    return payload.output_text.trim();
-  }
-  const parts = [];
-  for (const item of Array.isArray(payload?.output) ? payload.output : []) {
-    for (const content of Array.isArray(item?.content) ? item.content : []) {
-      if (content?.type === 'output_text' && typeof content.text === 'string') {
-        parts.push(content.text);
-      }
-    }
-  }
-  return parts.join(' ').trim();
+// OPENAI_API_BASE is only for pointing a local `wrangler dev` at a stand-in upstream.
+function openaiBase(env) {
+  return (env.OPENAI_API_BASE || DEFAULT_OPENAI_BASE).replace(/\/+$/, '');
 }
 
 async function handleVoiceRoute(req, env, url) {
@@ -76,40 +64,22 @@ async function handleVoiceRoute(req, env, url) {
   if (url.pathname === '/api/voice/session') {
     const parsed = await readJsonBody(req, MAX_SDP_BODY);
     if (parsed.error) return jsonError(parsed.error, parsed.status);
-    const { sdp, allowSnapshots, allowCoaching } = parsed.data;
-    if (typeof sdp !== 'string' || !sdp.startsWith('v=0') || sdp.length > 24_000) {
-      return jsonError('Invalid SDP offer.', 400);
-    }
-    const session = {
-      model: env.OPENAI_LIVE_MODEL || DEFAULT_LIVE_MODEL,
-      wake_policy: { type: 'speech' },
-      idle_timeout_s: 30,
-      delegation: { type: 'client' },
-    };
-    const instructions = [
-      allowSnapshots === true ? SNAPSHOT_DELEGATION_INSTRUCTIONS : '',
-      allowCoaching === true ? COACHING_SESSION_INSTRUCTIONS : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    if (instructions) {
-      session.instructions = instructions;
-    }
+    const { sdp, mode, allowSnapshots, allowCoaching } = parsed.data;
+    if (!validateSdpOffer(sdp)) return jsonError('Invalid SDP offer.', 400);
     let upstream;
     try {
-      upstream = await fetch(`${OPENAI_BASE}/v1/live/sessions`, {
+      upstream = await fetch(`${openaiBase(env)}/v1/live/sessions`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ session, transport: { type: 'webrtc', sdp } }),
+        body: JSON.stringify(buildLiveSessionRequest(env, { sdp, mode, allowSnapshots, allowCoaching })),
         signal: AbortSignal.timeout(15_000),
       });
     } catch {
       return jsonError('Could not reach OpenAI Live.', 502);
     }
     if (!upstream.ok) {
-      const status = upstream.status === 429 ? 429 : upstream.status === 401 || upstream.status === 403 ? 502 : 502;
       const msg = upstream.status === 429 ? 'OpenAI rate limit reached.' : 'OpenAI Live session failed.';
-      return jsonError(msg, status);
+      return jsonError(msg, upstream.status === 429 ? 429 : 502);
     }
     const payload = await upstream.json().catch(() => null);
     const sessionId = payload?.session?.id;
@@ -128,7 +98,7 @@ async function handleVoiceRoute(req, env, url) {
       return jsonError('Invalid session ID.', 400);
     }
     try {
-      await fetch(`${OPENAI_BASE}/v1/live/sessions/${encodeURIComponent(sessionId)}/hangup`, {
+      await fetch(`${openaiBase(env)}/v1/live/sessions/${encodeURIComponent(sessionId)}/hangup`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
         signal: AbortSignal.timeout(8_000),
@@ -139,49 +109,50 @@ async function handleVoiceRoute(req, env, url) {
     return Response.json({ ok: true }, { headers: privateHeaders });
   }
 
-  if (url.pathname === '/api/voice/snapshot') {
-    const parsed = await readJsonBody(req, MAX_SNAPSHOT_BODY);
+  // /api/voice/think is the thinking helper behind the spoken coach (photo optional).
+  // /api/voice/snapshot is the older photo-only route the team lab view still calls.
+  if (url.pathname === '/api/voice/think' || url.pathname === '/api/voice/snapshot') {
+    const legacySnapshot = url.pathname === '/api/voice/snapshot';
+    const config = resolveThinkingConfig(env);
+    if (config.error) return jsonError(config.error, 503);
+    const parsed = await readJsonBody(req, MAX_THINK_BODY);
     if (parsed.error) return jsonError(parsed.error, parsed.status);
-    const { imageDataUrl, question } = parsed.data;
-    if (typeof imageDataUrl !== 'string' || imageDataUrl.length > MAX_IMAGE_DATA_URL || !JPEG_DATA_URL_RE.test(imageDataUrl)) {
-      return jsonError('Invalid JPEG snapshot.', 400);
-    }
-    const cleanQuestion =
-      typeof question === 'string' && question.trim()
-        ? question.trim().slice(0, 400)
-        : 'What is visible in this single still webcam frame?';
+    const checked = parseThinkInput(parsed.data, { requireImage: legacySnapshot });
+    if (checked.error) return jsonError(checked.error, checked.status);
+    const started = Date.now();
     let upstream;
     try {
-      upstream = await fetch(`${OPENAI_BASE}/v1/responses`, {
+      upstream = await fetch(`${openaiBase(env)}/v1/responses`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({
-          model: env.OPENAI_VISION_MODEL || DEFAULT_VISION_MODEL,
-          store: false,
-          max_output_tokens: 120,
-          instructions: VISION_INSTRUCTIONS,
-          input: [
-            {
-              role: 'user',
-              content: [
-                { type: 'input_text', text: cleanQuestion },
-                { type: 'input_image', image_url: imageDataUrl, detail: 'auto' },
-              ],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify(buildThinkingRequest(config, checked.input, { legacySnapshot })),
+        // The browser aborts a question that is no longer wanted; pass that on so the model stops too.
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(THINKING_TIMEOUT_MS)]),
       });
     } catch {
-      return jsonError('Could not reach vision model.', 502);
+      return jsonError('Could not reach the thinking model.', 502);
     }
     if (!upstream.ok) {
-      return jsonError(upstream.status === 429 ? 'Vision rate limit reached.' : 'Snapshot analysis failed.', upstream.status === 429 ? 429 : 502);
+      // No retry on another tier or model: a refused request is reported, not quietly rerouted.
+      return jsonError(
+        upstream.status === 429 ? 'Thinking model rate limit reached.' : 'The thinking model refused the request.',
+        upstream.status === 429 ? 429 : 502,
+      );
     }
     const payload = await upstream.json().catch(() => null);
-    const description = extractResponseText(payload);
-    if (!description) return jsonError('Vision model returned no description.', 502);
-    return Response.json({ description }, { headers: privateHeaders });
+    const answer = extractResponseText(payload);
+    if (!answer) return jsonError('The thinking model returned no answer.', 502);
+    return Response.json(
+      {
+        answer,
+        description: answer,
+        model: config.model,
+        requestedServiceTier: config.serviceTier,
+        serviceTier: servedServiceTier(payload),
+        ms: Date.now() - started,
+      },
+      { headers: privateHeaders },
+    );
   }
 
   return jsonError('Not found.', 404);

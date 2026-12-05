@@ -1,22 +1,19 @@
 import express from "express";
 import { Effect } from "effect";
 import { resolve } from "node:path";
+import {
+  DEFAULT_OPENAI_BASE,
+  SESSION_ID_RE,
+  THINKING_TIMEOUT_MS,
+  buildLiveSessionRequest,
+  buildThinkingRequest,
+  extractResponseText,
+  parseThinkInput,
+  resolveThinkingConfig,
+  servedServiceTier,
+  validateSdpOffer,
+} from "../../shared/voice-core.js";
 
-const DEFAULT_OPENAI_BASE = "https://api.openai.com";
-const DEFAULT_LIVE_MODEL = "gpt-live-1.1";
-const DEFAULT_VISION_MODEL = "gpt-6.1-terra";
-const MAX_IMAGE_DATA_URL = 360_000;
-const SESSION_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
-const JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
-
-const SNAPSHOT_DELEGATION_INSTRUCTIONS =
-  "Only when the user asks what you can see on their webcam right now, delegate to the client to inspect one still webcam frame. Never claim to observe motion from a single still frame. For all other conversation, answer directly without delegating.";
-
-const COACHING_SESSION_INSTRUCTIONS =
-  "Proactive movement coaching is enabled. Stay silent while the user exercises unless directly addressed or given session commentary to speak. Keep spoken coaching cues under 10 words, calm, and purely observational from provided measurements. Never diagnose, judge pain or safety, claim clinical test equivalence, or suggest progression. If the user mentions pain, dizziness, or unsteadiness, tell them calmly to stop and rest.";
-
-const VISION_INSTRUCTIONS =
-  "You are inspecting ONE still webcam frame captured on demand. Answer the user's question in 1-2 short, plain sentences using only what is clearly visible in this single frame. Never claim to observe movement, speed, or repetition from a still image. If the relevant part is out of frame or unclear, say so plainly.";
 
 const app = express();
 const health = Effect.succeed({ status: "ok" });
@@ -34,22 +31,6 @@ function allowVoiceRequest(ip: string): boolean {
   recent.push(now);
   rateBuckets.set(ip, recent);
   return true;
-}
-
-function extractResponseText(payload: unknown): string {
-  const obj = payload as { output_text?: unknown; output?: Array<{ content?: Array<{ type?: unknown; text?: unknown }> }> } | null;
-  if (typeof obj?.output_text === "string" && obj.output_text.trim()) {
-    return obj.output_text.trim();
-  }
-  const parts: string[] = [];
-  for (const item of Array.isArray(obj?.output) ? obj.output : []) {
-    for (const content of Array.isArray(item?.content) ? item.content : []) {
-      if (content?.type === "output_text" && typeof content.text === "string") {
-        parts.push(content.text);
-      }
-    }
-  }
-  return parts.join(" ").trim();
 }
 
 function openaiBase(): string {
@@ -76,29 +57,15 @@ app.post("/api/voice/session", express.json({ limit: "32kb" }), async (req, res)
     res.status(503).json({ error: "Voice API is not configured." });
     return;
   }
-  const { sdp, allowSnapshots, allowCoaching } = (req.body ?? {}) as {
+  const { sdp, mode, allowSnapshots, allowCoaching } = (req.body ?? {}) as {
     sdp?: unknown;
+    mode?: unknown;
     allowSnapshots?: unknown;
     allowCoaching?: unknown;
   };
-  if (typeof sdp !== "string" || !sdp.startsWith("v=0") || sdp.length > 24_000) {
+  if (!validateSdpOffer(sdp)) {
     res.status(400).json({ error: "Invalid SDP offer." });
     return;
-  }
-  const session: Record<string, unknown> = {
-    model: process.env.OPENAI_LIVE_MODEL || DEFAULT_LIVE_MODEL,
-    wake_policy: { type: "speech" },
-    idle_timeout_s: 30,
-    delegation: { type: "client" },
-  };
-  const instructions = [
-    allowSnapshots === true ? SNAPSHOT_DELEGATION_INSTRUCTIONS : "",
-    allowCoaching === true ? COACHING_SESSION_INSTRUCTIONS : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  if (instructions) {
-    session.instructions = instructions;
   }
   try {
     const upstream = await fetch(`${openaiBase()}/v1/live/sessions`, {
@@ -107,7 +74,7 @@ app.post("/api/voice/session", express.json({ limit: "32kb" }), async (req, res)
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ session, transport: { type: "webrtc", sdp } }),
+      body: JSON.stringify(buildLiveSessionRequest(process.env, { sdp, mode, allowSnapshots, allowCoaching })),
       signal: AbortSignal.timeout(15_000),
     });
     if (!upstream.ok) {
@@ -153,7 +120,10 @@ app.post("/api/voice/hangup", express.json({ limit: "2kb" }), async (req, res) =
   res.json({ ok: true });
 });
 
-app.post("/api/voice/snapshot", express.json({ limit: "384kb" }), async (req, res) => {
+// /api/voice/think is the thinking helper behind the spoken coach (photo optional).
+// /api/voice/snapshot is the older photo-only route the team lab view still calls.
+app.post(["/api/voice/think", "/api/voice/snapshot"], express.json({ limit: "384kb" }), async (req, res) => {
+  const legacySnapshot = req.path === "/api/voice/snapshot";
   if (!allowVoiceRequest(req.ip || "local")) {
     res.status(429).json({ error: "Too many voice requests. Try again in a minute." });
     return;
@@ -163,19 +133,22 @@ app.post("/api/voice/snapshot", express.json({ limit: "384kb" }), async (req, re
     res.status(503).json({ error: "Voice API is not configured." });
     return;
   }
-  const { imageDataUrl, question } = (req.body ?? {}) as { imageDataUrl?: unknown; question?: unknown };
-  if (
-    typeof imageDataUrl !== "string" ||
-    imageDataUrl.length > MAX_IMAGE_DATA_URL ||
-    !JPEG_DATA_URL_RE.test(imageDataUrl)
-  ) {
-    res.status(400).json({ error: "Invalid JPEG snapshot." });
+  const config = resolveThinkingConfig(process.env);
+  if ("error" in config) {
+    res.status(503).json({ error: config.error });
     return;
   }
-  const cleanQuestion =
-    typeof question === "string" && question.trim()
-      ? question.trim().slice(0, 400)
-      : "What is visible in this single still webcam frame?";
+  const checked = parseThinkInput(req.body, { requireImage: legacySnapshot });
+  if ("error" in checked) {
+    res.status(checked.status).json({ error: checked.error });
+    return;
+  }
+  // The browser aborts a question that is no longer wanted; pass that on so the model stops too.
+  const gone = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) gone.abort();
+  });
+  const started = Date.now();
   try {
     const upstream = await fetch(`${openaiBase()}/v1/responses`, {
       method: "POST",
@@ -183,38 +156,34 @@ app.post("/api/voice/snapshot", express.json({ limit: "384kb" }), async (req, re
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model: process.env.OPENAI_VISION_MODEL || DEFAULT_VISION_MODEL,
-        store: false,
-        max_output_tokens: 120,
-        instructions: VISION_INSTRUCTIONS,
-        input: [
-          {
-            role: "user",
-            content: [
-              { type: "input_text", text: cleanQuestion },
-              { type: "input_image", image_url: imageDataUrl, detail: "auto" },
-            ],
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify(buildThinkingRequest(config, checked.input, { legacySnapshot })),
+      signal: AbortSignal.any([gone.signal, AbortSignal.timeout(THINKING_TIMEOUT_MS)]),
     });
     if (!upstream.ok) {
-      res
-        .status(upstream.status === 429 ? 429 : 502)
-        .json({ error: upstream.status === 429 ? "Vision rate limit reached." : "Snapshot analysis failed." });
+      // No retry on another tier or model: a refused request is reported, not quietly rerouted.
+      res.status(upstream.status === 429 ? 429 : 502).json({
+        error: upstream.status === 429 ? "Thinking model rate limit reached." : "The thinking model refused the request.",
+      });
       return;
     }
     const payload = await upstream.json().catch(() => null);
-    const description = extractResponseText(payload);
-    if (!description) {
-      res.status(502).json({ error: "Vision model returned no description." });
+    const answer = extractResponseText(payload);
+    if (!answer) {
+      res.status(502).json({ error: "The thinking model returned no answer." });
       return;
     }
-    res.json({ description });
+    res.json({
+      answer,
+      description: answer,
+      model: config.model,
+      requestedServiceTier: config.serviceTier,
+      serviceTier: servedServiceTier(payload),
+      ms: Date.now() - started,
+    });
   } catch {
-    res.status(502).json({ error: "Could not reach vision model." });
+    if (!res.headersSent && !gone.signal.aborted) {
+      res.status(502).json({ error: "Could not reach the thinking model." });
+    }
   }
 });
 

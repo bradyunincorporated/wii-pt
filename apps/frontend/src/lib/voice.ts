@@ -11,9 +11,39 @@ export interface VoiceState {
   coachAudible: boolean;
   locallyMuted: boolean;
   userSpeaking: boolean;
+  /** Why the last call failed, so the guided view can explain it in its own plain words. */
+  errorKind: VoiceErrorKind | null;
+  micEnabled: boolean;
+  thinking: ThinkingStatus | null;
+}
+
+export type VoiceErrorKind = "mic-blocked" | "mic-missing" | "unsupported" | "not-configured" | "connection";
+
+/** What happened to the most recent question handed to the background thinking model. */
+export interface ThinkingStatus {
+  state: "working" | "answered" | "failed" | "cancelled";
+  model: string | null;
+  /** Service tier OpenAI reports it actually used, which can differ from the one requested. */
+  serviceTier: string | null;
+  requestedServiceTier: string | null;
+  ms: number | null;
+  withPhoto: boolean;
+}
+
+export interface UserSpeechInfo {
+  /** Words heard since the person's current turn began. */
+  utterance: string;
+  /** False when the words arrived while the coach was audible and the local mic level saw no speech (likely echo). */
+  trusted: boolean;
 }
 
 export interface VoiceControllerOptions {
+  /** "guided" is the participant session; the default is the team lab view's behaviour. */
+  mode?: "guided" | "lab";
+  /** Guided mode: short plain notes about where the session is, sent with each question to the thinking model. */
+  getThinkingContext?: () => string;
+  onUserTranscript?: (delta: string, info: UserSpeechInfo) => void;
+  onCoachTranscript?: (delta: string) => void;
   onChange: (state: VoiceState) => void;
   captureFrame: () => string | null;
   isSnapshotsAllowed: () => boolean;
@@ -45,6 +75,17 @@ export interface VoiceController {
   sendQuietThinking: (note: string) => boolean;
   cutCoachPlayback: () => void;
   startMockCall: () => MockVoiceHandle;
+  /** Guided mode: a line for the coach to say. Returns false when there is no live call to say it. */
+  sendCommentary: (spokenText: string) => boolean;
+  /** Guided mode: silent background note for the coach. */
+  sendThinking: (note: string) => boolean;
+  sendInstructions: (text: string) => boolean;
+  /** Stops sending microphone audio without ending the call. */
+  setMicEnabled: (enabled: boolean) => void;
+  /** Keeps the coach's audio silent on this device while something else is speaking. */
+  holdOutput: (held: boolean) => void;
+  /** Drops any question the thinking model is still working on. */
+  cancelThinking: () => void;
 }
 
 const MAX_CALL_MS = 10 * 60 * 1000;
@@ -63,6 +104,14 @@ const COACHING_OPT_IN_INSTRUCTION =
 
 const COACHING_OPT_OUT_INSTRUCTION =
   "Proactive movement coaching is now turned off. Stay silent unless the user speaks to you directly, and do not give unsolicited exercise cues.";
+
+const PHOTO_QUESTION_RE = /\b(see|seeing|look|looking|looks|watch|watching|camera|photo|picture|visible|view)\b/i;
+const USER_TURN_GAP_MS = 4000;
+
+const GUIDED_PHOTO_ON_INSTRUCTION =
+  "The person has now allowed the helper to look at one still photo from their camera when they ask what you can see; delegate those questions. Never claim to see movement from a still photo.";
+const GUIDED_PHOTO_OFF_INSTRUCTION =
+  "Photos are now switched off. You cannot see the person. If they ask what you can see, say the photo setting is off and that they can turn it on in Settings.";
 
 const STOP_SPEAKING_INSTRUCTION =
   "Stop speaking immediately and do not resume that cue. Stay silent until the user speaks to you or new commentary arrives.";
@@ -96,6 +145,12 @@ function stopMedia(stream: MediaStream | null) {
     track.onended = null;
     track.stop();
   }
+}
+
+function micErrorKind(error: unknown): VoiceErrorKind {
+  const name = error instanceof DOMException ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "mic-blocked";
+  return "mic-missing";
 }
 
 function micErrorMessage(error: unknown): string {
@@ -137,7 +192,11 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     coachAudible: false,
     locallyMuted: false,
     userSpeaking: false,
+    errorKind: null,
+    micEnabled: true,
+    thinking: null,
   };
+  const guided = options.mode === "guided";
 
   let audioEl: HTMLAudioElement | null = null;
   let pc: RTCPeerConnection | null = null;
@@ -158,6 +217,11 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
   let recentTranscript = "";
   let safetyCheckedLen = 0;
   const inFlightDelegations = new Set<string>();
+  let thinkingAbort: AbortController | null = null;
+  let outputHeld = false;
+  let userUtterance = "";
+  let lastUserDeltaAt = 0;
+  let coachSpokeSinceUser = false;
   const commentaryEventToCue = new Map<string, string>();
 
   // Level-monitor hysteresis counters.
@@ -179,7 +243,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       muteSafetyTimer = null;
     }
     if (audioEl) {
-      audioEl.muted = muted;
+      audioEl.muted = muted || outputHeld;
     }
     if (state.locallyMuted !== muted) {
       emit({ locallyMuted: muted });
@@ -208,6 +272,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     emit({ coachAudible: next, detail: state.phase === "live" ? detail : state.detail });
     const now = performance.now();
     if (next) {
+      coachSpokeSinceUser = true;
       options.onCoachAudioStart?.(now);
     } else {
       options.onCoachAudioEnd?.(now);
@@ -388,10 +453,18 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     safetyCheckedLen = 0;
     inFlightDelegations.clear();
     commentaryEventToCue.clear();
+    thinkingAbort?.abort();
+    thinkingAbort = null;
+    outputHeld = false;
+    userUtterance = "";
+    coachSpokeSinceUser = false;
     emit({
       phase: "idle",
       detail: notice,
       error: null,
+      errorKind: null,
+      micEnabled: true,
+      thinking: state.thinking?.state === "working" ? { ...state.thinking, state: "cancelled" } : state.thinking,
       snapshotStatus: null,
       standby: false,
       coachAudible: false,
@@ -403,10 +476,109 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     }
   }
 
-  function failCall(mine: number, message: string) {
+  function failCall(mine: number, message: string, kind: VoiceErrorKind = "connection") {
     if (mine !== callGen) return;
     endCall(null);
-    emit({ error: message });
+    emit({ error: message, errorKind: kind });
+  }
+
+  function replyToDelegation(delegationId: string, content: string, spoken = true) {
+    sendEvent({
+      type: spoken ? "session.commentary.append" : "session.thinking.append",
+      event_id: nextEventId(),
+      delegation_id: delegationId,
+      content: content.slice(0, MAX_APPEND_CHARS),
+    });
+  }
+
+  // Guided mode: the spoken coach hands a question to the background thinking model through this app's
+  // backend, and the answer goes back for the coach to say. A newer question replaces an older one.
+  async function handleGuidedDelegation(mine: number, delegationId: string) {
+    if (mine !== callGen || inFlightDelegations.has(delegationId)) return;
+    thinkingAbort?.abort();
+    const controller = new AbortController();
+    thinkingAbort = controller;
+    inFlightDelegations.add(delegationId);
+
+    const question = (userUtterance || recentTranscript).trim().slice(-400);
+    // A photo leaves the device only when the setting is on and the person's own words ask the coach to look.
+    const wantsPhoto = options.isSnapshotsAllowed() && PHOTO_QUESTION_RE.test(question);
+    const imageDataUrl = wantsPhoto ? options.captureFrame() : null;
+    const context = [
+      options.getThinkingContext?.() ?? "",
+      options.isSnapshotsAllowed()
+        ? imageDataUrl
+          ? "One still photo is attached."
+          : "No photo is attached."
+        : "Photos are switched off, so you cannot see the person.",
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 600);
+    const base: ThinkingStatus = {
+      state: "working",
+      model: null,
+      serviceTier: null,
+      requestedServiceTier: null,
+      ms: null,
+      withPhoto: Boolean(imageDataUrl),
+    };
+    emit({ thinking: base });
+    const started = performance.now();
+
+    try {
+      const res = await fetch("/api/voice/think", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, context, ...(imageDataUrl ? { imageDataUrl } : {}) }),
+        signal: controller.signal,
+      });
+      const body = (await res.json().catch(() => null)) as {
+        answer?: unknown;
+        model?: unknown;
+        serviceTier?: unknown;
+        requestedServiceTier?: unknown;
+      } | null;
+      if (mine !== callGen || controller.signal.aborted) return;
+      const answer = typeof body?.answer === "string" ? body.answer.trim() : "";
+      if (!res.ok || !answer) {
+        emit({ thinking: { ...base, state: "failed", ms: Math.round(performance.now() - started) } });
+        replyToDelegation(
+          delegationId,
+          "The helper could not work that out just now. Tell the person so in one short sentence and carry on.",
+        );
+        return;
+      }
+      emit({
+        thinking: {
+          ...base,
+          state: "answered",
+          model: typeof body?.model === "string" ? body.model : null,
+          serviceTier: typeof body?.serviceTier === "string" ? body.serviceTier : null,
+          requestedServiceTier: typeof body?.requestedServiceTier === "string" ? body.requestedServiceTier : null,
+          ms: Math.round(performance.now() - started),
+        },
+      });
+      replyToDelegation(delegationId, answer);
+    } catch {
+      if (mine !== callGen) return;
+      if (controller.signal.aborted) {
+        // Dropped on purpose (a newer question, pause or stop): tell the coach quietly, say nothing aloud.
+        if (state.thinking?.state === "working" && thinkingAbort === controller) {
+          emit({ thinking: { ...base, state: "cancelled" } });
+        }
+        replyToDelegation(delegationId, "That question was dropped. Do not answer it.", false);
+        return;
+      }
+      emit({ thinking: { ...base, state: "failed", ms: Math.round(performance.now() - started) } });
+      replyToDelegation(
+        delegationId,
+        "The helper could not be reached just now. Tell the person so in one short sentence and carry on.",
+      );
+    } finally {
+      inFlightDelegations.delete(delegationId);
+      if (thinkingAbort === controller) thinkingAbort = null;
+    }
   }
 
   async function handleDelegation(mine: number, delegationId: string) {
@@ -505,6 +677,17 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
   function handleTranscriptDelta(delta: string) {
     if (!delta) return;
     recentTranscript = (recentTranscript + delta).slice(-400);
+    const now = performance.now();
+    if (coachSpokeSinceUser || now - lastUserDeltaAt > USER_TURN_GAP_MS) {
+      userUtterance = "";
+      coachSpokeSinceUser = false;
+    }
+    lastUserDeltaAt = now;
+    userUtterance = (userUtterance + delta).slice(-400);
+    options.onUserTranscript?.(delta, {
+      utterance: userUtterance,
+      trusted: !state.coachAudible || state.locallyMuted || micActiveMs > 0 || mockUserMicActive,
+    });
 
     // Check newly arrived words for pain, dizziness, or unsteadiness stop triggers.
     const tail = recentTranscript.slice(Math.max(0, safetyCheckedLen - 24));
@@ -546,14 +729,22 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     } else if (type === "session.resumed") {
       emit({ standby: false, detail: state.coachAudible ? "Speaking" : "Listening" });
     } else if (type === "session.commentary.appended") {
-      const refId = typeof event.event_id === "string" ? commentaryEventToCue.get(event.event_id) : undefined;
-      options.onCommentaryAppended?.(refId);
+      // The acknowledgement names the event it answers in `client_event_id`; older builds read `event_id`.
+      const ackId =
+        typeof event.client_event_id === "string"
+          ? event.client_event_id
+          : typeof event.event_id === "string"
+            ? event.event_id
+            : null;
+      options.onCommentaryAppended?.(ackId ? commentaryEventToCue.get(ackId) : undefined);
+    } else if (type === "session.output_transcript.delta" && typeof event.delta === "string") {
+      options.onCoachTranscript?.(event.delta);
     } else if (type === "session.input_transcript.delta" && typeof event.delta === "string") {
       handleTranscriptDelta(event.delta);
     } else if (type === "session.delegation.created") {
       const delegation = event.delegation as { id?: unknown } | undefined;
       if (typeof delegation?.id === "string" && delegation.id) {
-        void handleDelegation(mine, delegation.id);
+        void (guided ? handleGuidedDelegation(mine, delegation.id) : handleDelegation(mine, delegation.id));
       }
     } else if (type === "session.closed") {
       endCall("Call ended.");
@@ -565,11 +756,11 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     const mine = callGen;
 
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
-      emit({ error: "Voice calls need a modern browser on a secure (https) page." });
+      emit({ error: "Voice calls need a modern browser on a secure (https) page.", errorKind: "unsupported" });
       return;
     }
 
-    emit({ phase: "connecting", detail: "Requesting mic…", error: null, snapshotStatus: null });
+    emit({ phase: "connecting", detail: "Requesting mic…", error: null, errorKind: null, snapshotStatus: null });
 
     let granted: MediaStream;
     try {
@@ -578,7 +769,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
         video: false,
       });
     } catch (error) {
-      failCall(mine, micErrorMessage(error));
+      failCall(mine, micErrorMessage(error), micErrorKind(error));
       return;
     }
 
@@ -648,6 +839,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sdp: offer.sdp,
+          ...(guided ? { mode: "guided" } : {}),
           allowSnapshots: options.isSnapshotsAllowed(),
           allowCoaching: options.isCoachingAllowed(),
         }),
@@ -676,7 +868,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
           : typeof body?.error === "string"
             ? body.error
             : "Could not start voice call.";
-      failCall(mine, msg);
+      failCall(mine, msg, res.status === 503 ? "not-configured" : "connection");
       return;
     }
 
@@ -711,6 +903,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       phase: "live",
       detail: "Listening",
       error: null,
+      errorKind: null,
       snapshotStatus: null,
       standby: false,
       coachAudible: false,
@@ -750,7 +943,13 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
         type: "session.instructions.append",
         event_id: nextEventId(),
         delegation_id: null,
-        content: allowed ? SNAPSHOT_OPT_IN_INSTRUCTION : SNAPSHOT_OPT_OUT_INSTRUCTION,
+        content: guided
+          ? allowed
+            ? GUIDED_PHOTO_ON_INSTRUCTION
+            : GUIDED_PHOTO_OFF_INSTRUCTION
+          : allowed
+            ? SNAPSHOT_OPT_IN_INSTRUCTION
+            : SNAPSHOT_OPT_OUT_INSTRUCTION,
       });
     },
     notifyCoachingOptIn(allowed) {
@@ -807,5 +1006,48 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       });
     },
     startMockCall,
+    sendCommentary(spokenText) {
+      if (state.phase !== "live") return false;
+      setLocalMute(false);
+      return sendEvent({
+        type: "session.commentary.append",
+        event_id: nextEventId(),
+        delegation_id: null,
+        content: spokenText.trim().slice(0, MAX_APPEND_CHARS),
+      });
+    },
+    sendThinking(note) {
+      // Any append cancels a pending automatic delegation acknowledgement, so hold notes back meanwhile.
+      if (state.phase !== "live" || inFlightDelegations.size > 0) return false;
+      return sendEvent({
+        type: "session.thinking.append",
+        event_id: nextEventId(),
+        delegation_id: null,
+        content: note.trim().slice(0, MAX_APPEND_CHARS),
+      });
+    },
+    sendInstructions(text) {
+      if (state.phase !== "live") return false;
+      return sendEvent({
+        type: "session.instructions.append",
+        event_id: nextEventId(),
+        delegation_id: null,
+        content: text.trim().slice(0, MAX_APPEND_CHARS),
+      });
+    },
+    setMicEnabled(enabled) {
+      for (const track of micStream?.getAudioTracks() ?? []) {
+        track.enabled = enabled;
+      }
+      if (!enabled) setUserSpeaking(false);
+      if (state.micEnabled !== enabled) emit({ micEnabled: enabled });
+    },
+    holdOutput(held) {
+      outputHeld = held;
+      if (audioEl) audioEl.muted = held || state.locallyMuted;
+    },
+    cancelThinking() {
+      thinkingAbort?.abort();
+    },
   };
 }
