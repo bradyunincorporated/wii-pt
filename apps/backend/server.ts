@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 const DEFAULT_OPENAI_BASE = "https://api.openai.com";
 const DEFAULT_LIVE_MODEL = "gpt-live-1.1";
-const DEFAULT_VISION_MODEL = "gpt-4.1-mini";
+const DEFAULT_VISION_MODEL = "gpt-6.1-terra";
 const MAX_IMAGE_DATA_URL = 360_000;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
 const JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
