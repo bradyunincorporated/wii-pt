@@ -256,7 +256,6 @@
   );
 
   const asking = $derived(view.awaitingAnswer && !view.paused);
-  const sendsPhoto = $derived(settings.talkWithCoach && settings.allowPhoto);
 
   // A turn that is finished with scrolls up and fades away as the next one arrives. Words added to
   // the turn being read never move it.
@@ -483,14 +482,6 @@
         <div class="shares">
           <p>Start turns on your camera{settings.talkWithCoach ? " and microphone" : ""}.</p>
           <dl>
-            <div>
-              <dt><Icon name="eye" size={22} />Camera</dt>
-              <dd>
-                The picture stays on this device{settings.talkWithCoach && settings.allowPhoto
-                  ? ", except one still photo each time you ask the coach how you look."
-                  : "."}
-              </dd>
-            </div>
             <div>
               <dt><Icon name={settings.talkWithCoach ? "mic" : "mic-off"} size={22} />Microphone</dt>
               <dd>{settings.talkWithCoach ? "Your voice goes to the talking coach." : "Not used."}</dd>
