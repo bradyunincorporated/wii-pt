@@ -2,16 +2,18 @@
 name: wiipt
 description: A voice-guided home exercise session for older adults.
 colors:
-  bg: "#020a06"
-  surface-1: "#07140d"
-  surface-2: "#0c2016"
-  line: "#133524"
-  line-strong: "#1f5238"
-  text: "#e9fff3"
-  muted: "#8fb8a3"
-  accent: "#2dff8a"
-  ink: "#02140a"
-  warn: "#ffb21f"
+  bg: "#ffffff"
+  surface-1: "#f3f8f5"
+  surface-2: "#e2efe7"
+  line: "#d3e2d9"
+  line-strong: "#6b8c7a"
+  text: "#06180e"
+  muted: "#456052"
+  accent: "#007a3d"
+  accent-hover: "#00612f"
+  ink: "#ffffff"
+  warn: "#9a4f00"
+  warn-bg: "#fff3d9"
 typography:
   display:
     fontFamily: "Bricolage Grotesque Variable, ui-sans-serif, system-ui, sans-serif"
@@ -50,7 +52,7 @@ components:
     rounded: "{rounded.control}"
     height: "4rem"
   button-warn:
-    backgroundColor: "#2a1d02"
+    backgroundColor: "{colors.warn-bg}"
     textColor: "{colors.warn}"
     rounded: "{rounded.control}"
     height: "4rem"
@@ -64,12 +66,16 @@ components:
 
 wiipt is used at home by an older adult standing a few steps from a screen. The interface says one
 thing at a time in very large type, and the coach's voice carries the session. The look comes from the
-owner's design mockup: near-black green, one bright green accent, heavy Bricolage Grotesque. The
+owner's design mockup, moved to a white ground at the owner's request: green-black text, one deep
+green accent, heavy Bricolage Grotesque. The
 values in `apps/frontend/src/guided.css` are the source of truth.
 
 ## Colors
 
-Dark by use: the camera picture is the subject and the words must read from across a room. Accent
+Light by the owner's choice: a white ground with green-tinted surfaces, and near-black text so the
+words read from across a room. Labels over the camera picture sit on a near-opaque white backing
+(`--scrim`) so they read whatever is behind them. `--ink` is the text colour on accent and amber
+fills. Accent
 green marks the one thing to do next and confirmed states. Amber is kept for pain, unsteadiness and
 things that are not working. Muted text is tinted green, never gray, and stays above 4.5:1 on every
 surface.

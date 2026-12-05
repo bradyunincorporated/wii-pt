@@ -1,19 +1,22 @@
 @import "@fontsource-variable/bricolage-grotesque/wght.css";
 
 :root {
-  --bg: #020a06;
-  --s1: #07140d;
-  --s2: #0c2016;
-  --line: #133524;
-  --line-strong: #1f5238;
-  --tx: #e9fff3;
-  --mu: #8fb8a3;
-  --ac: #2dff8a;
-  --ink: #02140a;
-  --warn: #ffb21f;
+  --bg: #ffffff;
+  --s1: #f3f8f5;
+  --s2: #e2efe7;
+  --line: #d3e2d9;
+  --line-strong: #6b8c7a;
+  --tx: #06180e;
+  --mu: #456052;
+  --ac: #007a3d;
+  --ac-hover: #00612f;
+  --ink: #ffffff;
+  --warn: #9a4f00;
+  --warn-bg: #fff3d9;
+  --scrim: rgb(255 255 255 / 0.92);
   --sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 *,
@@ -30,7 +33,7 @@ html {
 body {
   margin: 0;
   min-height: 100dvh;
-  background: radial-gradient(900px 500px at 70% -10%, #0b3a22 0%, transparent 60%) no-repeat, var(--bg);
+  background: var(--bg);
   color: var(--tx);
   font-family: var(--sans);
   font-size: 1rem;
@@ -153,7 +156,7 @@ h2 {
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #6bffad;
+  background: var(--ac-hover);
 }
 
 .btn.ghost,
@@ -179,7 +182,7 @@ h2 {
 
 .btn.warn {
   border-color: var(--warn);
-  background: #2a1d02;
+  background: var(--warn-bg);
   color: var(--warn);
 }
 
@@ -938,7 +941,7 @@ h2 {
   padding: 0.4rem 0.85rem;
   border: 2px solid var(--warn);
   border-radius: 2rem;
-  background: rgb(2 10 6 / 0.88);
+  background: var(--scrim);
   color: var(--warn);
   font-weight: 700;
 }
@@ -996,7 +999,7 @@ h2 {
   gap: 0.5rem;
   padding: 0.85rem 1rem 1rem;
   border-radius: 16px;
-  background: rgb(2 10 6 / 0.88);
+  background: var(--scrim);
   font-size: 1.2rem;
   font-weight: 800;
 }
@@ -1026,7 +1029,7 @@ h2 {
   gap: 0.6rem;
   padding: 0.25rem 1.1rem 0.5rem;
   border-radius: 18px;
-  background: rgb(2 10 6 / 0.88);
+  background: var(--scrim);
   color: var(--mu);
   font-size: 1.4rem;
   font-weight: 700;
@@ -1259,7 +1262,7 @@ h2 {
   padding: 0.9rem 1rem;
   border: 1px solid var(--warn);
   border-radius: 16px;
-  background: #1c1403;
+  background: var(--warn-bg);
   color: var(--warn);
 }
 
