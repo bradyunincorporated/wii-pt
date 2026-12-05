@@ -1,6 +1,6 @@
 # wii-pt
 
-A Svelte page that runs MediaPipe Pose Landmarker on a live camera view or an uploaded image, entirely in the browser, and a Node.js backend written in TypeScript with Effect. See [docs/pose-landmarker.md](docs/pose-landmarker.md) for behaviour, asset sources and licences.
+A Svelte page that runs MediaPipe Pose Landmarker on a live camera view or an uploaded image, entirely in the browser, with optional local 3D coach, spatial target arcs, and illustrative target muscle visuals, plus a Node.js backend written in TypeScript with Effect. See [docs/pose-landmarker.md](docs/pose-landmarker.md) and [docs/coaching-visuals.md](docs/coaching-visuals.md) for behaviour, asset sources and licences.
 
 Use Node.js 22.12 or later. From the repository root:
 

@@ -3,6 +3,18 @@
   import type { NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
   import { createTracker, drawPose, setMode, summarize, type PoseSummary, type Tracker } from "./lib/pose";
   import { captureVideoFrame, createVoiceController, type VoiceState } from "./lib/voice";
+  import { createKinematicsAnalyzer, type MovementVisualFrame } from "./lib/visuals/kinematics";
+  import {
+    loadVisualPrefs,
+    saveVisualPrefs,
+    type CoachingVisualsPrefs,
+    type DemoTempo,
+    type ExerciseId,
+  } from "./lib/visuals/preferences";
+  import VisualsControls from "./components/VisualsControls.svelte";
+  import TargetOverlay from "./components/TargetOverlay.svelte";
+  import CoachAvatarCard from "./components/CoachAvatarCard.svelte";
+  import MuscleGuideCard from "./components/MuscleGuideCard.svelte";
 
   type Source = "idle" | "camera" | "image";
   interface Problem {
@@ -57,6 +69,24 @@
   let ratio = $state(16 / 9);
   let allowSnapshots = $state(false);
   let voice = $state<VoiceState>({ phase: "idle", detail: null, error: null, snapshotStatus: null });
+  let visualPrefs = $state<CoachingVisualsPrefs>(loadVisualPrefs());
+
+  const kinematicsAnalyzer = createKinematicsAnalyzer();
+  let visualFrame = $state<MovementVisualFrame>(kinematicsAnalyzer.update(null, "mini-squat"));
+
+  function updateVisualPrefs(patch: Partial<CoachingVisualsPrefs>) {
+    visualPrefs = { ...visualPrefs, ...patch };
+    saveVisualPrefs(visualPrefs);
+    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
+      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
+    }
+  }
+
+  function refreshVisualFrame() {
+    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
+      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
+    }
+  }
 
   let video: HTMLVideoElement;
   let image: HTMLImageElement;
@@ -127,6 +157,8 @@
       image?.removeAttribute("src");
     }
     landmarks = null;
+    kinematicsAnalyzer.reset();
+    visualFrame = kinematicsAnalyzer.update(null, visualPrefs.exercise);
     if (canvas) drawPose(canvas, null);
     source = "idle";
     ratio = 16 / 9;
@@ -152,6 +184,7 @@
   function show(result: PoseLandmarkerResult, milliseconds: number) {
     landmarks = result.landmarks[0] ?? null;
     drawPose(canvas, landmarks);
+    refreshVisualFrame();
     summary = landmarks ? summarize(landmarks, result.worldLandmarks[0]?.length ?? 0) : null;
     inferenceMs = milliseconds;
     analyzed = true;
@@ -247,6 +280,7 @@
         } else {
           landmarks = found;
           drawPose(canvas, found);
+          refreshVisualFrame();
         }
       }
       next();
@@ -359,38 +393,67 @@
         {/if}
       </p>
 
-      <div class="stage" style:--ratio={ratio}>
-        <div class="frame" class:mirrored>
-          <video
-            bind:this={video}
-            hidden={source !== "camera"}
-            playsinline
-            muted
-            onresize={() => {
-              if (video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
-            }}
-          ></video>
-          <img bind:this={image} hidden={source !== "image"} alt="Your uploaded file" />
-          <canvas bind:this={canvas} aria-hidden="true"></canvas>
+      <div class="stage-row" class:with-coach={visualPrefs.coachAvatar}>
+        <div class="stage" style:--ratio={ratio}>
+          <div class="frame" class:mirrored>
+            <video
+              bind:this={video}
+              hidden={source !== "camera"}
+              playsinline
+              muted
+              onresize={() => {
+                if (video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+              }}
+            ></video>
+            <img bind:this={image} hidden={source !== "image"} alt="Your uploaded file" />
+            <canvas bind:this={canvas} aria-hidden="true"></canvas>
+          </div>
+
+          {#if visualPrefs.spatialTargets}
+            <TargetOverlay
+              {mirrored}
+              activeMedia={source !== "idle"}
+              exercise={visualPrefs.exercise}
+              frame={visualFrame}
+              onRecalibrate={() => {
+                kinematicsAnalyzer.recalibrate();
+                refreshVisualFrame();
+              }}
+            />
+          {/if}
+
+          {#if source === "idle"}
+            <div class="idle" aria-live="polite">
+              {#if busy}
+                <p class="idle-title">{busy}</p>
+              {:else}
+                {#if problem}
+                  <p class="idle-title"><span class="mark alert" aria-hidden="true"></span>{problem.title}</p>
+                  <p class="idle-detail">{problem.detail}</p>
+                {:else}
+                  <p class="idle-title">See your pose, live</p>
+                  <p class="idle-detail">Frames are read on this device and never uploaded.</p>
+                {/if}
+                <button class="primary" type="button" onclick={startCamera}>Start camera</button>
+              {/if}
+            </div>
+          {/if}
         </div>
 
-        {#if source === "idle"}
-          <div class="idle" aria-live="polite">
-            {#if busy}
-              <p class="idle-title">{busy}</p>
-            {:else}
-              {#if problem}
-                <p class="idle-title"><span class="mark alert" aria-hidden="true"></span>{problem.title}</p>
-                <p class="idle-detail">{problem.detail}</p>
-              {:else}
-                <p class="idle-title">See your pose, live</p>
-                <p class="idle-detail">Frames are read on this device and never uploaded.</p>
-              {/if}
-              <button class="primary" type="button" onclick={startCamera}>Start camera</button>
-            {/if}
-          </div>
+        {#if visualPrefs.coachAvatar}
+          <CoachAvatarCard
+            exercise={visualPrefs.exercise}
+            tempo={visualPrefs.tempo}
+            voicePhase={voice.phase}
+            getAudioElement={() => voiceAudio ?? null}
+            onSelectTempo={(tempo: DemoTempo) => updateVisualPrefs({ tempo })}
+          />
         {/if}
       </div>
+
+      {#if visualPrefs.muscleGuide}
+        <MuscleGuideCard exercise={visualPrefs.exercise} frame={visualFrame} />
+      {/if}
     </section>
 
     <aside class="panel">
@@ -432,6 +495,17 @@
           <input bind:this={fileInput} type="file" accept="image/*" hidden onchange={chooseImage} />
         </div>
       </div>
+
+      <VisualsControls
+        coachAvatar={visualPrefs.coachAvatar}
+        spatialTargets={visualPrefs.spatialTargets}
+        muscleGuide={visualPrefs.muscleGuide}
+        exercise={visualPrefs.exercise}
+        onToggleCoach={() => updateVisualPrefs({ coachAvatar: !visualPrefs.coachAvatar })}
+        onToggleTargets={() => updateVisualPrefs({ spatialTargets: !visualPrefs.spatialTargets })}
+        onToggleMuscles={() => updateVisualPrefs({ muscleGuide: !visualPrefs.muscleGuide })}
+        onSelectExercise={(exercise: ExerciseId) => updateVisualPrefs({ exercise })}
+      />
 
       <section class="voice" aria-label="Voice call">
         <h2 class="strip">
@@ -585,7 +659,25 @@
 
   .view {
     grid-area: view;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+  }
+
+  .stage-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .stage-row.with-coach {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+
+  .stage-row.with-coach .stage {
+    height: 100%;
+    max-height: none;
   }
 
   .view > .strip {
@@ -913,6 +1005,10 @@
     .demo {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: "view" "panel" "note";
+    }
+
+    .stage-row.with-coach {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .stage {
