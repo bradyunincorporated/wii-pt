@@ -82,14 +82,18 @@ caption is the largest text on the session screen because it is read from a dist
 
 ## Layout
 
-Home and Settings are a single 44rem column. The session is two areas: the camera picture with the
+Home, Settings and the finish screen share a 66rem frame, flat on the ground colour and scaled up on
+very wide screens. Home is the exercise name at display size, Start and the two-row camera and
+microphone disclosure beside a line figure whose arms trace the raise (still under reduced motion);
+below a rule, the diary: seven day cells (filled with a tick for a finished session, outlined with a
+bar for a stopped one) and the session list. Settings is a 44rem column in the same frame. The
+session is two areas: the camera picture with the
 controls under it, and the coach panel. On a phone or in portrait they stack as picture, coach,
 controls, and the picture shrinks while a question is waiting.
 
 ## Elevation & Depth
 
-Depth comes from the three surface tones and one-pixel lines. The only shadow is a soft green glow
-under the primary button.
+Depth comes from the three surface tones and one-pixel lines. There are no shadows.
 
 ## Shapes
 

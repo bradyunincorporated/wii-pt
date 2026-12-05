@@ -199,7 +199,6 @@ h2 {
   border-radius: 18px;
   font-size: 1.6rem;
   letter-spacing: -0.02em;
-  box-shadow: 0 14px 34px -14px rgb(45 255 138 / 0.55);
 }
 
 .row {
@@ -213,6 +212,7 @@ h2 {
 .page {
   min-height: 100dvh;
   padding: 1.25rem clamp(1rem, 4vw, 2.5rem) 4rem;
+  background: var(--bg);
 }
 
 .top {
@@ -220,23 +220,17 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  max-width: 44rem;
+  max-width: 66rem;
   min-height: 2.9rem;
   margin: 0 auto;
 }
 
 .column {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 44rem);
   gap: 1.25rem;
-  max-width: 44rem;
+  max-width: 66rem;
   margin: clamp(1.5rem, 5vh, 3rem) auto 0;
-}
-
-.date {
-  margin-bottom: -0.75rem;
-  color: var(--mu);
-  font-weight: 600;
 }
 
 .lede {
@@ -245,83 +239,395 @@ h2 {
   font-size: 1.2rem;
 }
 
-.today {
+/* Home */
+
+.home {
   display: grid;
-  gap: 1.25rem;
-  margin-top: 0.5rem;
-  padding: clamp(1.25rem, 4vw, 2rem);
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--s1);
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(2.5rem, 7vh, 4.5rem);
+  max-width: 66rem;
+  margin: clamp(1.25rem, 6vh, 4rem) auto 0;
 }
 
-.today-head {
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+  grid-template-areas:
+    "title figure"
+    "plan figure"
+    "start figure"
+    "shares figure";
+  column-gap: clamp(1.5rem, 5vw, 4rem);
+  align-items: start;
+}
+
+.hero h1 {
+  grid-area: title;
+  font-size: clamp(2.6rem, 7.4vw, 5.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+}
+
+.plan {
+  grid-area: plan;
+  margin-top: 0.9rem;
+  color: var(--mu);
+  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero .start {
+  grid-area: start;
+  min-height: 5rem;
+  margin-top: clamp(1.5rem, 4vh, 2.5rem);
+  border-radius: 14px;
+  font-size: 1.8rem;
+}
+
+.shares {
+  display: grid;
+  grid-area: shares;
+  gap: 0.6rem;
+  margin-top: 1.5rem;
+}
+
+.shares p {
+  font-weight: 700;
+}
+
+.shares dl div {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line-strong);
+}
+
+.shares dt {
   display: flex;
   align-items: center;
-  gap: 1.1rem;
+  gap: 0.5rem;
+  align-self: start;
+  font-weight: 700;
 }
 
-.today-head h2 {
-  font-size: clamp(1.6rem, 5vw, 2.1rem);
-}
-
-.today-head p {
-  margin-top: 0.3rem;
-  color: var(--mu);
-  font-size: 1.1rem;
-}
-
-.figure {
-  display: grid;
+.shares dt svg {
   flex: none;
-  place-items: center;
-  width: 5.25rem;
-  height: 5.25rem;
-  border-radius: 20px;
-  background: var(--s2);
   color: var(--ac);
 }
 
-.consent {
+.shares dd {
   color: var(--mu);
-  font-size: 1rem;
 }
 
-.how,
-.diary,
+/* The exercise itself, drawn: arms travel from the sides to shoulder height and back. */
+.figure {
+  grid-area: figure;
+  align-self: end;
+  justify-self: end;
+  width: min(100%, 25rem);
+  height: auto;
+}
+
+.figure .body {
+  stroke: var(--tx);
+  stroke-width: 13;
+}
+
+.figure .arm {
+  stroke: var(--ac);
+  stroke-width: 13;
+  transform-box: view-box;
+}
+
+.figure .arm.left {
+  transform: rotate(90deg);
+  transform-origin: 150px 112px;
+}
+
+.figure .arm.right {
+  transform: rotate(-90deg);
+  transform-origin: 210px 112px;
+}
+
+.figure .path {
+  stroke: var(--line-strong);
+  stroke-width: 3;
+  stroke-dasharray: 1 11;
+}
+
+.figure .floor {
+  stroke: var(--line-strong);
+  stroke-width: 3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .figure .arm.left {
+    animation: raise-left 7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  .figure .arm.right {
+    animation: raise-right 7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+
+@keyframes raise-left {
+  0%,
+  10%,
+  100% {
+    transform: rotate(7deg);
+  }
+  45%,
+  65% {
+    transform: rotate(90deg);
+  }
+}
+
+@keyframes raise-right {
+  0%,
+  10%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  45%,
+  65% {
+    transform: rotate(-90deg);
+  }
+}
+
+.diary {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
+  gap: 1.25rem clamp(1.5rem, 5vw, 4rem);
+  padding-top: 1.5rem;
+  border-top: 2px solid var(--tx);
+}
+
+.diary header {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+}
+
+.diary h2 {
+  font-size: 1.9rem;
+}
+
+.streak {
+  color: var(--ac);
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.kept,
+.empty,
+.aside,
+.plain p {
+  color: var(--mu);
+}
+
+.log {
+  display: grid;
+  gap: 1.25rem;
+  justify-items: start;
+}
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(0.2rem, 1vw, 0.5rem);
+  width: 100%;
+  text-align: center;
+}
+
+.week li {
+  display: grid;
+  justify-items: center;
+  gap: 0.1rem;
+  padding: 0.55rem 0 0.4rem;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  color: var(--mu);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.week strong {
+  color: var(--tx);
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.week .mark {
+  display: grid;
+  place-items: center;
+  height: 1.4rem;
+}
+
+.week .this-day {
+  border-color: var(--mu);
+  color: var(--tx);
+}
+
+.week .done,
+.week .done strong {
+  border-color: var(--ac);
+  background: var(--ac);
+  color: var(--ink);
+}
+
+.week .stopped {
+  border-color: var(--mu);
+}
+
+/* A short bar, not a tick: something was started that day and not finished. */
+.week .stopped .mark::before {
+  width: 0.9rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--mu);
+  content: "";
+}
+
+.entries {
+  display: grid;
+  width: 100%;
+}
+
+.entries li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 1.5fr);
+  gap: 0.15rem 1.25rem;
+  align-items: baseline;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+}
+
+.entries li:first-child {
+  border-top: 1px solid var(--line-strong);
+}
+
+.entries strong,
+.entries .what {
+  color: var(--tx);
+}
+
+.entries strong {
+  margin-right: 0.35rem;
+  font-weight: 700;
+}
+
+.entries .how {
+  text-align: right;
+}
+
+.entries .flag {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  color: var(--warn);
+}
+
+.entries .flag svg {
+  flex: none;
+  margin-top: 0.15rem;
+}
+
+@media (max-width: 760px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title figure"
+      "plan plan"
+      "start start"
+      "shares shares";
+    column-gap: 0.75rem;
+  }
+
+  .hero h1 {
+    font-size: clamp(2.3rem, 11.5vw, 3.6rem);
+  }
+
+  .figure {
+    align-self: center;
+    width: clamp(6.5rem, 31vw, 10rem);
+  }
+
+  .shares dl div {
+    grid-template-columns: 8.25rem minmax(0, 1fr);
+  }
+
+  .diary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .week {
+    gap: 0.15rem;
+  }
+
+  .diary header {
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+  }
+
+  .kept {
+    grid-column: 1 / -1;
+  }
+
+  .week li {
+    border-radius: 8px;
+    font-size: 0.8rem;
+    letter-spacing: -0.02em;
+  }
+
+  .week strong {
+    font-size: 1.25rem;
+  }
+
+  .entries li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .entries .how {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .entries .what {
+    text-align: right;
+  }
+
+  .entries .flag {
+    justify-content: flex-start;
+  }
+}
+
+/* On a very wide screen the page grows with it instead of sitting small in the middle. */
+@media (min-width: 2200px) {
+  .page > * {
+    zoom: 1.25;
+  }
+}
+
+@media (min-width: 3000px) {
+  .page > * {
+    zoom: 1.5;
+  }
+}
+
 .plain {
   display: grid;
   gap: 1rem;
   margin-top: 1.75rem;
-}
-
-.how ol {
-  display: grid;
-  gap: 0.9rem;
-}
-
-.how li {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.how li div {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.how li strong {
-  font-size: 1.2rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.how li div span,
-.aside,
-.empty,
-.plain p {
-  color: var(--mu);
 }
 
 .num {
@@ -346,83 +652,6 @@ h2 {
 .aside svg {
   flex: none;
   margin-top: 0.2rem;
-}
-
-.streak {
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.week {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.25rem;
-  padding: 1rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--s1);
-  text-align: center;
-}
-
-.week li {
-  display: grid;
-  justify-items: center;
-  gap: 0.4rem;
-  color: var(--mu);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.week .dot {
-  display: grid;
-  place-items: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  border: 2px solid var(--line-strong);
-  border-radius: 50%;
-}
-
-.week .done .dot {
-  border-color: var(--ac);
-  background: var(--ac);
-  color: var(--ink);
-}
-
-.week .this-day {
-  color: var(--tx);
-}
-
-.entries {
-  display: grid;
-}
-
-.entries li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.25rem 1.5rem;
-  padding: 0.9rem 0;
-  border-top: 1px solid var(--line);
-}
-
-.entries li div {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.entries li div:last-child {
-  text-align: right;
-}
-
-.entries li span {
-  color: var(--mu);
-}
-
-.entries .flag {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: var(--warn);
 }
 
 /* Settings */
@@ -1130,9 +1359,6 @@ h2 {
     display: none;
   }
 
-  .entries li div:last-child {
-    text-align: left;
-  }
 }
 
 .session.asking .controls {
