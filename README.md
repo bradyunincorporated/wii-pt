@@ -4,6 +4,12 @@ A voice-guided home exercise session for older adults: press Start, stand in vie
 
 > **Pitch Deck:** [View Slides on GitHub (PDF)](docs/pitch/wiipt-pitch-deck.pdf) · [Original Interactive HTML Deck](docs/pitch/wiipt-pitch-deck.html) *(download and open locally for animations and speaker notes)*
 
+## Architecture
+
+![wii-pt architecture: camera, pose tracking, coach session and diary stay on the device; voice audio goes to OpenAI live voice, and call setup, questions and an optional single photo go through the server to OpenAI](docs/architecture/wii-pt-architecture.svg)
+
+Video is analysed in the browser and never uploaded. Voice audio goes straight to OpenAI during a session; the server only sets up the call and passes questions to the thinking model, with one still photo when that setting is switched on (off by default). Edit the diagram by opening [docs/architecture/wii-pt-architecture.excalidraw](docs/architecture/wii-pt-architecture.excalidraw) in [Excalidraw](https://excalidraw.com).
+
 See:
 - [docs/pose-landmarker.md](docs/pose-landmarker.md) for local pose tracking behaviour, asset sources and licences.
 - [docs/proactive-coaching.md](docs/proactive-coaching.md) for local mini-squat temporal coaching, consent tiers, caption-only mode, proactive voice events, and verification steps.
