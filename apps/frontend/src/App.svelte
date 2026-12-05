@@ -470,7 +470,6 @@
 {:else if view.step === "home"}
   <div class="page fit">
     <header class="top">
-      <span class="wordmark" aria-label="wiipt">wii<b>pt</b></span>
       <button class="btn quiet" onclick={() => openSettings(true)}>
         <Icon name="settings" />
         Settings
@@ -478,7 +477,7 @@
     </header>
     <main class="home">
       <section class="hero" aria-labelledby="today-title">
-        <h1 id="today-title" tabindex="-1" bind:this={headingEl}>WPT</h1>
+        <h1 id="today-title" tabindex="-1" aria-label="wiipt" bind:this={headingEl}>wii<b>pt</b></h1>
         <button class="btn primary start" onclick={start}>Start</button>
         <div class="shares">
           <p>Start turns on your camera{settings.talkWithCoach ? " and microphone" : ""}.</p>
