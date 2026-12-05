@@ -8,11 +8,12 @@
     exercise: ExerciseId;
     tempo: DemoTempo;
     voicePhase: CallPhase;
+    locallyMuted?: boolean;
     getAudioElement: () => HTMLAudioElement | null;
     onSelectTempo: (tempo: DemoTempo) => void;
   }
 
-  let { exercise, tempo, voicePhase, getAudioElement, onSelectTempo }: Props = $props();
+  let { exercise, tempo, voicePhase, locallyMuted = false, getAudioElement, onSelectTempo }: Props = $props();
 
   let viewportHost: HTMLDivElement;
   let engine: CoachAvatarEngine | null = null;
@@ -30,7 +31,7 @@
   let mountGen = 0;
 
   function syncAudio() {
-    engine?.syncAudioElement(getAudioElement(), voicePhase === "live");
+    engine?.syncAudioElement(getAudioElement(), voicePhase === "live", locallyMuted);
   }
 
   $effect(() => {
@@ -50,9 +51,10 @@
 
   $effect(() => {
     const phase = voicePhase;
+    const muted = locallyMuted;
     const el = getAudioElement();
     if (!engine) return;
-    engine.syncAudioElement(el, phase === "live");
+    engine.syncAudioElement(el, phase === "live", muted);
   });
 
   onMount(() => {

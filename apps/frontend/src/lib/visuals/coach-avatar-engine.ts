@@ -109,7 +109,7 @@ export interface CoachAvatarEngine {
   setExercise: (exercise: ExerciseId) => void;
   setTempo: (tempo: DemoTempo) => void;
   setPlaying: (playing: boolean) => void;
-  syncAudioElement: (audioEl: HTMLAudioElement | null, callLive: boolean) => void;
+  syncAudioElement: (audioEl: HTMLAudioElement | null, callLive: boolean, forceMuted?: boolean) => void;
   destroy: () => void;
 }
 
@@ -229,6 +229,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
   let gateGain: GainNode | null = null;
   let attachedStream: MediaStream | null = null;
   let watchedAudioEl: HTMLAudioElement | null = null;
+  let externallyMuted = false;
   let speakingNow = false;
   let lastTelemetryMs = 0;
 
@@ -353,7 +354,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
 
       headAudio.onvalue = (key: string, value: number) => {
         if (destroyed || !head.mtAvatar[key]) return;
-        const muted = watchedAudioEl?.muted ?? false;
+        const muted = externallyMuted || (watchedAudioEl?.muted ?? false);
         Object.assign(head.mtAvatar[key], {
           newvalue: muted ? 0 : value,
           needsUpdate: true,
@@ -362,7 +363,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
 
       let lastEnded = 0;
       headAudio.onstarted = () => {
-        if (destroyed || watchedAudioEl?.muted) return;
+        if (destroyed || externallyMuted || watchedAudioEl?.muted) return;
         speakingNow = true;
         head.isSpeaking = true;
         if (Date.now() - lastEnded > 160) {
@@ -409,9 +410,11 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
     resetVisemes();
   }
 
-  function syncAudioElement(audioEl: HTMLAudioElement | null, callLive: boolean) {
+  function syncAudioElement(audioEl: HTMLAudioElement | null, callLive: boolean, forceMuted = false) {
     if (destroyed) return;
     watchedAudioEl = audioEl;
+    externallyMuted = forceMuted;
+    const isMuted = forceMuted || (audioEl?.muted ?? false);
     if (!headAudioReady || !headAudio || !callLive || !audioEl) {
       detachStream();
       return;
@@ -425,8 +428,8 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
     }
 
     if (attachedStream === stream && gateGain) {
-      gateGain.gain.value = audioEl.muted ? 0 : 1;
-      if (audioEl.muted) resetVisemes();
+      gateGain.gain.value = isMuted ? 0 : 1;
+      if (isMuted) resetVisemes();
       return;
     }
 
@@ -438,7 +441,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
       // Tap stream into HeadAudio ONLY (0 audio outputs -> zero duplicate speaker playback!)
       mediaSource = head.audioCtx.createMediaStreamSource(stream);
       gateGain = head.audioCtx.createGain();
-      gateGain.gain.value = audioEl.muted ? 0 : 1;
+      gateGain.gain.value = isMuted ? 0 : 1;
       mediaSource.connect(gateGain);
       gateGain.connect(headAudio);
       attachedStream = stream;
@@ -452,7 +455,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
 
     // 1. Update real-time WebRTC audio-driven visemes
     if (headAudio && attachedStream) {
-      const muted = watchedAudioEl?.muted ?? false;
+      const muted = externallyMuted || (watchedAudioEl?.muted ?? false);
       if (gateGain) {
         gateGain.gain.value = muted ? 0 : 1;
       }

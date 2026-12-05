@@ -2,7 +2,27 @@
   import { onDestroy, onMount } from "svelte";
   import type { NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
   import { createTracker, drawPose, setMode, summarize, type PoseSummary, type Tracker } from "./lib/pose";
-  import { captureVideoFrame, createVoiceController, type VoiceState } from "./lib/voice";
+  import { captureVideoFrame, createVoiceController, type MockVoiceHandle, type VoiceState } from "./lib/voice";
+  import {
+    DEFAULT_COACHING_TUNABLES,
+    DEFAULT_PACE_TARGET,
+    PACE_TARGETS,
+    type PaceTargetId,
+  } from "./lib/coaching-config";
+  import {
+    SquatTracker,
+    describeRejectReason,
+    type LandmarkInput,
+    type RepRecord,
+    type SquatFrameSnapshot,
+  } from "./lib/squat-tracker";
+  import {
+    CoachingPolicyEngine,
+    describeDeliveryBadge,
+    selectComparisonPair,
+    type CueRecord,
+    type SessionMemory,
+  } from "./lib/coaching-policy";
   import { createKinematicsAnalyzer, type MovementVisualFrame } from "./lib/visuals/kinematics";
   import {
     loadVisualPrefs,
@@ -57,6 +77,8 @@
     },
   } satisfies Record<string, Problem>;
 
+  const TARGET_OPTIONS: PaceTargetId[] = ["moderate_2s", "steady_3s", "slow_4s"];
+
   let source = $state<Source>("idle");
   let starting = $state(false);
   let busy = $state<string | null>(null);
@@ -68,9 +90,36 @@
   let mirrored = $state(true);
   let ratio = $state(16 / 9);
   let allowSnapshots = $state(false);
-  let voice = $state<VoiceState>({ phase: "idle", detail: null, error: null, snapshotStatus: null });
-  let visualPrefs = $state<CoachingVisualsPrefs>(loadVisualPrefs());
+  let allowVoiceCoaching = $state(false);
+  let voice = $state<VoiceState>({
+    phase: "idle",
+    detail: null,
+    error: null,
+    snapshotStatus: null,
+    standby: false,
+    coachAudible: false,
+    locallyMuted: false,
+    userSpeaking: false,
+  });
 
+  // Reactive coaching state (mirrored from deterministic local engine).
+  let targetId = $state<PaceTargetId>(DEFAULT_PACE_TARGET);
+  let coachPaused = $state(false);
+  let coachSnapshot = $state<SquatFrameSnapshot | null>(null);
+  let coachMemory = $state<SessionMemory>({
+    set: 1,
+    targetId: DEFAULT_PACE_TARGET,
+    reps: [],
+    cues: [],
+    decisions: [],
+    closedFaults: [],
+    unlinkedPraiseGiven: false,
+    safetyHold: { active: false, reason: null, triggeredAtS: null },
+    deferredRestNote: null,
+  });
+
+  // Read-only optional coaching visuals state (isolated from local rep policy & voice engine).
+  let visualPrefs = $state<CoachingVisualsPrefs>(loadVisualPrefs());
   const kinematicsAnalyzer = createKinematicsAnalyzer();
   let visualFrame = $state<MovementVisualFrame>(kinematicsAnalyzer.update(null, "mini-squat"));
 
@@ -94,13 +143,85 @@
   let fileInput: HTMLInputElement;
   let voiceAudio: HTMLAudioElement;
 
+  const squatTracker = new SquatTracker(DEFAULT_COACHING_TUNABLES);
+
+  function cloneMemory(mem: SessionMemory): SessionMemory {
+    return {
+      set: mem.set,
+      targetId: mem.targetId,
+      reps: mem.reps.map((r) => ({ ...r })),
+      cues: mem.cues.map((c) => ({ ...c, evidenceReps: [...c.evidenceReps] })),
+      decisions: mem.decisions.map((d) => ({ ...d })),
+      closedFaults: [...mem.closedFaults],
+      unlinkedPraiseGiven: mem.unlinkedPraiseGiven,
+      safetyHold: { ...mem.safetyHold },
+      deferredRestNote: mem.deferredRestNote,
+    };
+  }
+
+  function syncCoachState() {
+    coachMemory = cloneMemory(policyEngine.getMemory());
+  }
+
+  function buildSpokenCoachingSummary(): string | null {
+    const valid = coachMemory.reps.filter((r) => r.verdict === "valid");
+    if (valid.length === 0) return "No completed mini-squat reps recorded in this set yet.";
+    const last = valid[valid.length - 1]!;
+    const tgt = PACE_TARGETS[coachMemory.targetId];
+    return `Set ${coachMemory.set}: ${valid.length} valid mini-squat reps. Latest rep #${last.validIndex}: lower ${last.descentS.toFixed(2)}s, bottom pause ${last.bottomDwellS.toFixed(2)}s, rise ${last.ascentS.toFixed(2)}s (practice target ${tgt.controlledMinS.toFixed(1)}s+ lower).`;
+  }
+
   const voiceController = createVoiceController({
     onChange: (next) => {
       voice = next;
+      syncCoachState();
     },
     captureFrame: () => (source === "camera" ? captureVideoFrame(video) : null),
     isSnapshotsAllowed: () => allowSnapshots,
+    isCoachingAllowed: () => allowVoiceCoaching,
+    getCoachingSummary: buildSpokenCoachingSummary,
+    onUserSpeechChange: (speaking, ts) => {
+      policyEngine.onUserSpeechState(speaking, ts);
+      syncCoachState();
+    },
+    onCoachAudioStart: (ts) => {
+      policyEngine.onCoachAudioStarted(ts);
+      syncCoachState();
+    },
+    onCoachAudioEnd: (ts) => {
+      policyEngine.onCoachAudioFinished(ts);
+      syncCoachState();
+    },
+    onCommentaryAppended: (cueId) => {
+      policyEngine.onCommentaryAppendedAck(cueId);
+      syncCoachState();
+    },
+    onSafetyPhrase: (keyword, ts) => {
+      squatTracker.cancelCandidate();
+      policyEngine.triggerSafetyHold(`Spoken stop trigger ("${keyword}")`, ts);
+      syncCoachState();
+    },
+    onHangup: (ts) => {
+      policyEngine.onVoiceHangup(ts);
+      syncCoachState();
+    },
   });
+
+  const policyEngine = new CoachingPolicyEngine(
+    {
+      canSendVoiceCue: () => voice.phase === "live" && allowVoiceCoaching,
+      isVoiceStandby: () => voice.standby,
+      sendCommentaryCue: (cueId, spokenText) => voiceController.sendProactiveCommentary(cueId, spokenText),
+      sendQuietRepNote: (note) => {
+        voiceController.sendQuietThinking(note);
+      },
+      cutVoicePlayback: () => {
+        voiceController.cutCoachPlayback();
+      },
+    },
+    DEFAULT_COACHING_TUNABLES,
+    DEFAULT_PACE_TARGET,
+  );
 
   function toggleCall() {
     if (voice.phase === "idle") {
@@ -110,6 +231,57 @@
     }
   }
 
+  function handleVoiceCoachingToggle() {
+    voiceController.notifyCoachingOptIn(allowVoiceCoaching);
+    if (!allowVoiceCoaching) {
+      policyEngine.onVoiceOptOut(performance.now());
+      syncCoachState();
+    }
+  }
+
+  function selectTarget(id: PaceTargetId) {
+    targetId = id;
+    policyEngine.setTarget(id);
+    syncCoachState();
+  }
+
+  function toggleCoachPause() {
+    coachPaused = !coachPaused;
+    if (coachPaused) {
+      squatTracker.cancelCandidate();
+    }
+    policyEngine.setPaused(coachPaused, lastPoseTimestampMs || performance.now());
+    syncCoachState();
+  }
+
+  function recalibrateCoach() {
+    squatTracker.resetCalibration();
+    coachSnapshot = null;
+    syncCoachState();
+  }
+
+  function resetCoachSet() {
+    squatTracker.resetAll();
+    policyEngine.startNewSet();
+    coachSnapshot = null;
+    syncCoachState();
+  }
+
+  function triggerSafetyStop() {
+    squatTracker.cancelCandidate();
+    policyEngine.triggerSafetyHold("Stopped by user", lastPoseTimestampMs || performance.now());
+    syncCoachState();
+  }
+
+  function resumeFromSafetyHold() {
+    policyEngine.clearSafetyHold();
+    coachPaused = false;
+    policyEngine.setPaused(false, lastPoseTimestampMs || performance.now());
+    squatTracker.resetCalibration();
+    coachSnapshot = null;
+    syncCoachState();
+  }
+
   let stream: MediaStream | null = null;
   let imageUrl: string | null = null;
   let trackerPromise: Promise<Tracker> | null = null;
@@ -117,9 +289,82 @@
   // Bumped whenever the current source ends, so async work started for an older one can tell it is stale.
   let session = 0;
   let lastStamp = 0;
+  let lastPoseTimestampMs = 0;
+  let lastCoachingPublishMs = 0;
 
   const percent = (value: number) => `${Math.round(value * 100)}%`;
   const cameraOn = $derived(source === "camera" || starting);
+  const activeTarget = $derived(PACE_TARGETS[targetId]);
+  const validReps = $derived(coachMemory.reps.filter((r) => r.verdict === "valid"));
+  const recentReps = $derived(coachMemory.reps.slice(-5));
+  const comparison = $derived(selectComparisonPair(coachMemory));
+  const voiceModeLabel = $derived(
+    voice.phase === "live" && allowVoiceCoaching
+      ? voice.locallyMuted
+        ? "Voice muted locally"
+        : voice.standby
+          ? "Voice standby · captions active"
+          : voice.coachAudible
+            ? "Voice audible"
+            : "Voice + captions"
+      : "Captions only · on device",
+  );
+
+  // Latest visible cue (either waiting/sent/audible/confirmed/caption_only, or recently cut/dropped).
+  const latestCue = $derived.by<CueRecord | null>(() => {
+    for (let i = coachMemory.cues.length - 1; i >= 0; i -= 1) {
+      const c = coachMemory.cues[i]!;
+      if (c.captionShownAtS !== null || c.delivery === "dropped" || c.delivery === "waiting_stillness") {
+        return c;
+      }
+    }
+    return null;
+  });
+
+  const stageCue = $derived.by<CueRecord | null>(() => {
+    for (let i = coachMemory.cues.length - 1; i >= 0; i -= 1) {
+      const c = coachMemory.cues[i]!;
+      if (c.captionShownAtS !== null && c.delivery !== "dropped") {
+        return c;
+      }
+    }
+    return null;
+  });
+
+  const coachHeadlineState = $derived.by<string>(() => {
+    if (source === "image") return "Needs camera";
+    if (source !== "camera") return "Standby";
+    if (coachMemory.safetyHold.active) return "Safety hold";
+    if (coachPaused) return "Paused";
+    if (!coachSnapshot || !coachSnapshot.calibrated) {
+      return coachSnapshot?.phase === "calibrating" ? "Calibrating" : "Framing";
+    }
+    if (coachSnapshot.phase === "descending") return "Lowering";
+    if (coachSnapshot.phase === "bottom") return "Bottom";
+    if (coachSnapshot.phase === "ascending") return "Rising";
+    return validReps.length > 0 ? `Ready · ${validReps.length} reps` : "Ready";
+  });
+
+  function paceStatus(rep: RepRecord): { label: string; tone: "steady" | "warn" | "neutral" } {
+    if (rep.descentS < activeTarget.fastMaxS) {
+      return { label: "Faster than target", tone: "warn" };
+    }
+    if (rep.descentS >= activeTarget.controlledMinS) {
+      return { label: "Target met", tone: "steady" };
+    }
+    return { label: "In gap", tone: "neutral" };
+  }
+
+  function paceBarPercent(descentS: number): number {
+    const scaleMax = Math.max(3.6, activeTarget.controlledMinS * 1.45);
+    return Math.min(100, Math.max(6, Math.round((descentS / scaleMax) * 100)));
+  }
+
+  function formatSigned(val: number | null, unit = "", digits = 2): string {
+    if (val === null) return "Abstained";
+    const prefix = val > 0 ? "+" : "";
+    return `${prefix}${val.toFixed(digits)}${unit}`;
+  }
 
   function getTracker(): Promise<Tracker> {
     trackerPromise ??= createTracker().catch((error) => {
@@ -160,6 +405,14 @@
     kinematicsAnalyzer.reset();
     visualFrame = kinematicsAnalyzer.update(null, visualPrefs.exercise);
     if (canvas) drawPose(canvas, null);
+    squatTracker.cancelCandidate();
+    squatTracker.resetCalibration();
+    if (!coachPaused) {
+      policyEngine.setPaused(true, lastPoseTimestampMs || performance.now());
+      policyEngine.setPaused(false, lastPoseTimestampMs || performance.now());
+    }
+    coachSnapshot = null;
+    syncCoachState();
     source = "idle";
     ratio = 16 / 9;
     starting = false;
@@ -188,6 +441,31 @@
     summary = landmarks ? summarize(landmarks, result.worldLandmarks[0]?.length ?? 0) : null;
     inferenceMs = milliseconds;
     analyzed = true;
+  }
+
+  function feedCoachingPose(found: readonly LandmarkInput[] | null, frameTimestampMs: number, forceSync = false) {
+    lastPoseTimestampMs = frameTimestampMs;
+    if (coachPaused || coachMemory.safetyHold.active) {
+      return;
+    }
+    const prevCueCount = policyEngine.getMemory().cues.length;
+    const snap = squatTracker.processFrame(found, frameTimestampMs);
+    policyEngine.stepFrame(snap);
+
+    const cueChanged = policyEngine.getMemory().cues.length !== prevCueCount;
+    if (
+      forceSync ||
+      snap.closedRep !== null ||
+      snap.repStartedThisFrame ||
+      cueChanged ||
+      coachSnapshot === null ||
+      snap.phase !== coachSnapshot.phase ||
+      frameTimestampMs - lastCoachingPublishMs >= 160
+    ) {
+      coachSnapshot = snap;
+      lastCoachingPublishMs = frameTimestampMs;
+      syncCoachState();
+    }
   }
 
   async function startCamera() {
@@ -234,6 +512,13 @@
     }
     if (mine !== session) return;
 
+    squatTracker.resetAll();
+    policyEngine.resetSession();
+    policyEngine.setTarget(targetId);
+    policyEngine.setPaused(coachPaused, performance.now());
+    coachSnapshot = null;
+    syncCoachState();
+
     ratio = video.videoWidth / video.videoHeight || ratio;
     delegate = tracker.delegate;
     mirrored = true;
@@ -245,13 +530,22 @@
 
   function trackPose(tracker: Tracker, mine: number) {
     const perVideoFrame = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
-    const next = () => (perVideoFrame ? video.requestVideoFrameCallback(step) : requestAnimationFrame(step));
     let lastTime = -1;
     let published = 0;
     let spent = 0;
     let frames = 0;
+    let mediaAnchorOffsetMs: number | null = null;
+    let lastMediaMs = -1;
 
-    function step() {
+    const next = () => {
+      if (perVideoFrame) {
+        video.requestVideoFrameCallback((now, metadata) => step(now, metadata.mediaTime * 1000));
+      } else {
+        requestAnimationFrame((now) => step(now, video.currentTime * 1000));
+      }
+    };
+
+    function step(now: number, rawMediaMs: number) {
       if (mine !== session) return;
       if (video.readyState >= 2 && video.currentTime !== lastTime) {
         lastTime = video.currentTime;
@@ -269,12 +563,24 @@
           return;
         }
 
+        // Anchor to video frame media timestamp when advancing monotonically, so tab stalls surface as gaps.
+        let frameTimestampMs: number;
+        if (Number.isFinite(rawMediaMs) && rawMediaMs > lastMediaMs) {
+          if (mediaAnchorOffsetMs === null) {
+            mediaAnchorOffsetMs = now - rawMediaMs;
+          }
+          lastMediaMs = rawMediaMs;
+          frameTimestampMs = mediaAnchorOffsetMs + rawMediaMs;
+        } else {
+          frameTimestampMs = Math.max(now, lastPoseTimestampMs + 1);
+        }
+
         const found = result.landmarks[0] ?? null;
-        const now = performance.now();
+        const after = performance.now();
         // The overlay follows every frame; the readout settles to four updates a second so it stays legible.
-        if (!analyzed || (found === null) !== (summary === null) || now - published >= 250) {
+        if (!analyzed || (found === null) !== (summary === null) || after - published >= 250) {
           show(result, spent / frames);
-          published = now;
+          published = after;
           spent = 0;
           frames = 0;
         } else {
@@ -282,6 +588,8 @@
           drawPose(canvas, found);
           refreshVisualFrame();
         }
+
+        feedCoachingPose(found, frameTimestampMs);
       }
       next();
     }
@@ -343,6 +651,8 @@
   }
 
   function teardown() {
+    squatTracker.cancelCandidate();
+    policyEngine.resetSession();
     voiceController.endCall();
     reset();
     discardTracker();
@@ -362,7 +672,82 @@
     });
     observer.observe(canvas);
     window.addEventListener("pagehide", teardown);
+
+    // Zero-cost local synthetic verification hook, active only when ?debug=1 is present.
+    let cleanupDebug: (() => void) | null = null;
+    if (new URLSearchParams(window.location.search).get("debug") === "1") {
+      let activeMock: MockVoiceHandle | null = null;
+      const debugApi = {
+        startSyntheticCamera() {
+          reset();
+          problem = null;
+          squatTracker.resetAll();
+          policyEngine.resetSession();
+          policyEngine.setTarget(targetId);
+          policyEngine.setPaused(coachPaused, 0);
+          delegate = "CPU";
+          inferenceMs = 4.2;
+          mirrored = true;
+          source = "camera";
+          analyzed = true;
+          syncCoachState();
+        },
+        feedPoseFrame(frameLandmarks: NormalizedLandmark[] | null, timestampMs: number) {
+          landmarks = frameLandmarks;
+          drawPose(canvas, frameLandmarks);
+          refreshVisualFrame();
+          summary = frameLandmarks ? summarize(frameLandmarks, 33) : null;
+          analyzed = true;
+          feedCoachingPose(frameLandmarks, timestampMs, true);
+        },
+        startMockVoice() {
+          activeMock = voiceController.startMockCall();
+          return activeMock;
+        },
+        setVoiceCoaching(allowed: boolean) {
+          allowVoiceCoaching = allowed;
+          handleVoiceCoachingToggle();
+        },
+        setAllowSnapshots(allowed: boolean) {
+          allowSnapshots = allowed;
+          voiceController.notifySnapshotOptIn(allowed);
+        },
+        setTarget(id: PaceTargetId) {
+          selectTarget(id);
+        },
+        pauseCoach(paused: boolean) {
+          if (coachPaused !== paused) toggleCoachPause();
+        },
+        stopCamera() {
+          reset();
+        },
+        endCall() {
+          voiceController.endCall();
+        },
+        getState() {
+          return {
+            source,
+            coachPaused,
+            allowVoiceCoaching,
+            allowSnapshots,
+            voiceModeLabel,
+            coachHeadlineState,
+            snapshot: coachSnapshot,
+            memory: cloneMemory(policyEngine.getMemory()),
+            voice: { ...voice },
+            audioMuted: voiceAudio?.muted ?? false,
+            sentVoiceEvents: activeMock?.sentEvents ?? [],
+          };
+        },
+      };
+      (window as unknown as Record<string, unknown>).__wiiPtCoachDebug = debugApi;
+      cleanupDebug = () => {
+        delete (window as unknown as Record<string, unknown>).__wiiPtCoachDebug;
+      };
+    }
+
     return () => {
+      cleanupDebug?.();
       observer.disconnect();
       window.removeEventListener("pagehide", teardown);
     };
@@ -374,6 +759,7 @@
 <div class="page">
   <header class="masthead">
     <span class="wordmark">wii-pt</span>
+    <span class="masthead-note">Standing movement practice · local pose</span>
   </header>
 
   <main class="demo">
@@ -432,7 +818,7 @@
                   <p class="idle-detail">{problem.detail}</p>
                 {:else}
                   <p class="idle-title">See your pose, live</p>
-                  <p class="idle-detail">Frames are read on this device and never uploaded.</p>
+                  <p class="idle-detail">Frames and mini-squat timing stay on this device. Place any support chair to your side.</p>
                 {/if}
                 <button class="primary" type="button" onclick={startCamera}>Start camera</button>
               {/if}
@@ -445,11 +831,87 @@
             exercise={visualPrefs.exercise}
             tempo={visualPrefs.tempo}
             voicePhase={voice.phase}
+            locallyMuted={voice.locallyMuted}
             getAudioElement={() => voiceAudio ?? null}
             onSelectTempo={(tempo: DemoTempo) => updateVisualPrefs({ tempo })}
           />
         {/if}
       </div>
+
+      {#if source === "camera"}
+        <div class="stage-caption" role="status" aria-live="polite">
+          {#if coachMemory.safetyHold.active}
+            <div class="caption-top">
+              <span class="mark alert" aria-hidden="true"></span>
+              <span class="caption-mode alert-text">Safety hold</span>
+              <button class="caption-action" type="button" onclick={resumeFromSafetyHold}>Clear hold &amp; recalibrate</button>
+            </div>
+            <p class="caption-line">Coaching paused — rest now. Stop immediately if you feel pain, dizziness, or unsteadiness.</p>
+          {:else if coachPaused}
+            <div class="caption-top">
+              <span class="mark" aria-hidden="true"></span>
+              <span class="caption-mode">Mini-squat coach paused · camera still live</span>
+            </div>
+            <p class="caption-line muted-line">Press Resume in the coach panel whenever you want to continue counting reps.</p>
+          {:else if !coachSnapshot || !coachSnapshot.calibrated}
+            <div class="caption-top">
+              <span class="mark" class:on={coachSnapshot?.phase === "calibrating"} aria-hidden="true"></span>
+              <span class="caption-mode">
+                {coachSnapshot?.phase === "calibrating"
+                  ? `Calibrating quiet stand · ${Math.round((coachSnapshot.calibrationProgress ?? 0) * 100)}%`
+                  : "Framing check · front view"}
+              </span>
+              <span class="caption-delivery">{voiceModeLabel}</span>
+            </div>
+            <p class="caption-line">
+              {coachSnapshot?.framingIssue ??
+                "Stand tall facing the camera (light hand support beside you, never in front) for 2–3 seconds."}
+            </p>
+            {#if coachSnapshot?.phase === "calibrating"}
+              <div class="cal-track" aria-hidden="true">
+                <span style:width={`${Math.round(coachSnapshot.calibrationProgress * 100)}%`}></span>
+              </div>
+            {/if}
+          {:else if stageCue}
+            {@const badge = describeDeliveryBadge(stageCue)}
+            <div class="caption-top">
+              <span
+                class="mark"
+                class:on={stageCue.kind === "praise_linked" || stageCue.kind === "praise_streak"}
+                class:warn={stageCue.kind === "correction"}
+                aria-hidden="true"
+              ></span>
+              <span class="caption-mode">
+                {stageCue.kind === "correction"
+                  ? "Pace cue"
+                  : stageCue.kind === "framing_hint"
+                    ? "Framing note"
+                    : stageCue.kind === "rest_summary"
+                      ? "Rest note"
+                      : "Pace observation"}
+              </span>
+              <span class="caption-delivery" class:confirmed={badge.confirmedAudio} class:cut={badge.mutedOrDropped}>
+                {badge.label}
+              </span>
+            </div>
+            <p class="caption-line">{stageCue.captionText}</p>
+          {:else}
+            <div class="caption-top">
+              <span class="mark on" aria-hidden="true"></span>
+              <span class="caption-mode">
+                Calibrated · {activeTarget.targetDescription}
+              </span>
+              <span class="caption-delivery">{voiceModeLabel}</span>
+            </div>
+            <p class="caption-line">
+              {coachSnapshot.framingIssue ??
+                (validReps.length === 0
+                  ? "Baseline ready. Perform a comfortable shallow mini-squat with side fingertip support if needed."
+                  : `Rep #${validReps[validReps.length - 1]!.validIndex} recorded (${validReps[validReps.length - 1]!.descentS.toFixed(2)}s lower). Coach stays silent while pace stays steady.`)}
+            </p>
+          {/if}
+        </div>
+      {/if}
 
       {#if visualPrefs.muscleGuide}
         <MuscleGuideCard exercise={visualPrefs.exercise} frame={visualFrame} />
@@ -459,7 +921,7 @@
     <aside class="panel">
       <div class="intro">
         <h1>Pose Landmarker</h1>
-        <p class="lede">Tracks 33 body landmarks in real time, entirely in this browser.</p>
+        <p class="lede">Tracks 33 body landmarks locally and times front-facing mini-squat reps in this browser.</p>
 
         <div class="controls">
           <button type="button" aria-pressed={mirrored} disabled={source === "idle"} onclick={() => (mirrored = !mirrored)}>
@@ -507,12 +969,186 @@
         onSelectExercise={(exercise: ExerciseId) => updateVisualPrefs({ exercise })}
       />
 
+      <section class="coach" aria-label="Mini-squat coach">
+        <h2 class="strip">
+          <span
+            class="mark"
+            class:on={source === "camera" && Boolean(coachSnapshot?.calibrated) && !coachPaused && !coachMemory.safetyHold.active}
+            class:alert={coachMemory.safetyHold.active}
+            aria-hidden="true"
+          ></span>
+          <span>Mini-squat</span>
+          <span class="rule" aria-hidden="true"></span>
+          <span>Set {coachMemory.set} · {coachHeadlineState}</span>
+        </h2>
+
+        <div class="target-block">
+          <div class="target-header">
+            <span class="field-label">Lowering target (user-selected)</span>
+            <span class="field-meta">&lt;{activeTarget.fastMaxS.toFixed(1)}s fast · {activeTarget.controlledMinS.toFixed(1)}s+ steady</span>
+          </div>
+          <div class="target-buttons" role="group" aria-label="Select practice lowering pace target">
+            {#each TARGET_OPTIONS as optId (optId)}
+              {@const opt = PACE_TARGETS[optId]}
+              <button
+                type="button"
+                aria-pressed={targetId === optId}
+                onclick={() => selectTarget(optId)}
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="coach-controls">
+          <button type="button" disabled={source !== "camera" || coachMemory.safetyHold.active} onclick={toggleCoachPause}>
+            {#if coachPaused}
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path class="solid" d="M5 3.8 12 8l-7 4.2z" /></svg>
+              Resume
+            {:else}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect class="solid" x="4.5" y="4" width="2.3" height="8" />
+                <rect class="solid" x="9.2" y="4" width="2.3" height="8" />
+              </svg>
+              Pause
+            {/if}
+          </button>
+          <button type="button" disabled={source !== "camera"} onclick={recalibrateCoach}>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3" />
+              <circle cx="8" cy="8" r="2.5" />
+            </svg>
+            Recalibrate
+          </button>
+          <button type="button" disabled={coachMemory.reps.length === 0 && !coachMemory.safetyHold.active} onclick={resetCoachSet}>
+            New set
+          </button>
+          {#if coachMemory.safetyHold.active}
+            <button class="stop-btn active" type="button" onclick={resumeFromSafetyHold}>
+              Clear hold
+            </button>
+          {:else}
+            <button class="stop-btn" type="button" onclick={triggerSafetyStop}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 3.2v5.3" />
+                <rect class="solid" x="7.2" y="10.5" width="1.6" height="1.6" />
+              </svg>
+              Pain / unsteady
+            </button>
+          {/if}
+        </div>
+
+        {#if source === "image"}
+          <p class="coach-empty">Temporal mini-squat coaching needs a live camera stream rather than a single still image.</p>
+        {:else if comparison}
+          {@const latestStatus = paceStatus(comparison.latest)}
+          <div class="comparison" aria-label="Rep comparison">
+            <div class="comp-head">
+              <span>Rep comparison</span>
+              <span class="comp-sub">{activeTarget.shortLabel}</span>
+            </div>
+
+            {#if comparison.earlier}
+              {@const earlierStatus = paceStatus(comparison.earlier)}
+              <div class="comp-row">
+                <div class="comp-top">
+                  <span class="comp-label">{comparison.earlierLabel}</span>
+                  <span class="comp-val" class:steady={earlierStatus.tone === "steady"} class:warn={earlierStatus.tone === "warn"}>
+                    {comparison.earlier.descentS.toFixed(2)}s lower · {earlierStatus.label}
+                  </span>
+                </div>
+                <div class="bar comp-bar" aria-hidden="true">
+                  <span
+                    class:steady={earlierStatus.tone === "steady"}
+                    class:warn={earlierStatus.tone === "warn"}
+                    style:width={`${paceBarPercent(comparison.earlier.descentS)}%`}
+                  ></span>
+                </div>
+                <div class="comp-metrics">
+                  <span>Hold {comparison.earlier.bottomDwellS.toFixed(2)}s</span>
+                  <span>Rise {comparison.earlier.ascentS.toFixed(2)}s</span>
+                  <span>Depth {comparison.earlier.depth.toFixed(2)}×</span>
+                  <span>Shift {comparison.earlier.peakLateralShift !== null ? formatSigned(comparison.earlier.peakLateralShift * 100, "%", 0) : "Abstained"}</span>
+                </div>
+              </div>
+            {/if}
+
+            <div class="comp-row current">
+              <div class="comp-top">
+                <span class="comp-label">{comparison.latestLabel}</span>
+                <span class="comp-val" class:steady={latestStatus.tone === "steady"} class:warn={latestStatus.tone === "warn"}>
+                  {comparison.latest.descentS.toFixed(2)}s lower · {latestStatus.label}
+                </span>
+              </div>
+              <div class="bar comp-bar" aria-hidden="true">
+                <span
+                  class:steady={latestStatus.tone === "steady"}
+                  class:warn={latestStatus.tone === "warn"}
+                  style:width={`${paceBarPercent(comparison.latest.descentS)}%`}
+                ></span>
+              </div>
+              <div class="comp-metrics">
+                <span>Hold {comparison.latest.bottomDwellS.toFixed(2)}s</span>
+                <span>Rise {comparison.latest.ascentS.toFixed(2)}s</span>
+                <span>Depth {comparison.latest.depth.toFixed(2)}×</span>
+                <span>KASR Δ {formatSigned(comparison.latest.bottomKasrDelta, "", 2)}</span>
+              </div>
+            </div>
+          </div>
+        {:else}
+          <p class="coach-empty">
+            {source === "camera"
+              ? "Stand tall for 2–3 seconds to calibrate baseline hip height, then perform shallow mini-squats."
+              : "Start the camera to measure lowering tempo and compare reps locally."}
+          </p>
+        {/if}
+
+        {#if recentReps.length > 0}
+          <ul class="rep-log" aria-label="Recent reps in session memory">
+            {#each recentReps as item (item.rep)}
+              <li>
+                <span class="rep-id">{item.verdict === "valid" ? `Rep #${item.validIndex}` : `Attempt ${item.rep}`}</span>
+                {#if item.verdict === "valid"}
+                  <span class="rep-detail">
+                    {item.descentS.toFixed(2)}s down · {item.ascentS.toFixed(2)}s up{item.overlappedCueId ? " · overlapped cue" : ""}
+                  </span>
+                {:else}
+                  <span class="rep-detail muted">Skipped · {item.rejectReason ? describeRejectReason(item.rejectReason) : "incomplete"}</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+
+        {#if latestCue && (latestCue.delivery === "dropped" || latestCue.delivery === "waiting_stillness")}
+          {@const latestBadge = describeDeliveryBadge(latestCue)}
+          <div class="cue-status">
+            <span class="cue-badge" class:cut={latestBadge.mutedOrDropped}>
+              {latestBadge.label}
+            </span>
+          </div>
+        {/if}
+
+        <p class="safety-note">
+          Stop if you feel pain, dizziness, or unsteadiness. Practice tempo feedback only — not medical judgment or a clinical chair-stand test.
+        </p>
+      </section>
+
       <section class="voice" aria-label="Voice call">
         <h2 class="strip">
           <span class="mark" class:on={voice.phase === "live"} class:alert={Boolean(voice.error)} aria-hidden="true"></span>
           <span>Voice</span>
           <span class="rule" aria-hidden="true"></span>
-          <span>{voice.phase === "live" ? voice.detail ?? "Live" : voice.phase === "connecting" ? voice.detail ?? "Connecting" : "Off"}</span>
+          <span>
+            {voice.phase === "live"
+              ? voice.locallyMuted
+                ? "Muted locally"
+                : voice.detail ?? "Live"
+              : voice.phase === "connecting"
+                ? voice.detail ?? "Connecting"
+                : "Off · captions active"}
+          </span>
         </h2>
         <div class="voice-row">
           <button class:primary={voice.phase === "idle"} type="button" onclick={toggleCall}>
@@ -529,23 +1165,35 @@
               End call
             {/if}
           </button>
+        </div>
+        <div class="consent-list">
+          <label class="optin">
+            <input
+              type="checkbox"
+              bind:checked={allowVoiceCoaching}
+              onchange={handleVoiceCoachingToggle}
+            />
+            <span>Speak coaching cues in call (sends rep numbers, no images)</span>
+          </label>
           <label class="optin">
             <input
               type="checkbox"
               bind:checked={allowSnapshots}
               onchange={() => voiceController.notifySnapshotOptIn(allowSnapshots)}
             />
-            <span>Allow camera snapshots</span>
+            <span>Allow camera snapshots (1 still frame only when asked)</span>
           </label>
         </div>
         {#if voice.error}
-          <p class="voice-msg alert" role="alert">{voice.error}</p>
+          <p class="voice-msg alert" role="alert">{voice.error} On-screen coaching captions remain active.</p>
         {:else if voice.snapshotStatus}
           <p class="voice-msg" aria-live="polite">{voice.snapshotStatus}</p>
         {:else if voice.phase === "idle" && voice.detail}
           <p class="voice-msg" aria-live="polite">{voice.detail}</p>
         {:else if allowSnapshots && source !== "camera"}
           <p class="voice-msg">Snapshots only work when the live camera is running.</p>
+        {:else if allowVoiceCoaching && voice.phase === "idle"}
+          <p class="voice-msg">Start a call to hear spoken cues; captions already run locally.</p>
         {/if}
         <audio bind:this={voiceAudio} autoplay playsinline></audio>
       </section>
@@ -585,19 +1233,25 @@
     </aside>
 
     <footer class="note">
-      <p>MediaPipe Pose Landmarker (lite) runs on this device. Camera frames stay local unless you opt in to on-demand voice snapshots.</p>
+      <p>
+        MediaPipe Pose Landmarker (lite) and mini-squat rep timing run on this device. Camera frames never leave the browser unless you enable on-demand snapshots; short rep measurements only go to voice when spoken cues are opted in.
+      </p>
     </footer>
   </main>
 </div>
 
 <style>
   .page {
-    max-width: 78rem;
+    max-width: 82rem;
     margin: 0 auto;
-    padding: clamp(0.75rem, 2.5vw, 2rem);
+    padding: 1.25rem;
   }
 
   .masthead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
     padding: 0 0 0.875rem;
   }
 
@@ -607,9 +1261,17 @@
     letter-spacing: -0.01em;
   }
 
+  .masthead-note {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
   .demo {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 23rem;
+    grid-template-columns: minmax(0, 1fr) 25rem;
     grid-template-areas: "view panel" "note note";
     background: var(--surface);
     border: 1px solid var(--line);
@@ -619,7 +1281,7 @@
   .strip {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.65rem;
     margin: 0;
     color: var(--muted);
     font-family: var(--mono);
@@ -630,11 +1292,17 @@
     text-transform: uppercase;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .strip > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .rule {
     flex: 1;
-    min-width: 0.75rem;
+    min-width: 0.5rem;
     height: 1px;
     background: var(--line);
   }
@@ -650,6 +1318,11 @@
   .mark.on {
     border-color: var(--ink);
     background: var(--ink);
+  }
+
+  .mark.warn {
+    border-color: var(--warn);
+    background: var(--warn);
   }
 
   .mark.alert {
@@ -703,7 +1376,7 @@
     place-items: center;
     width: 100%;
     aspect-ratio: var(--ratio);
-    min-height: 12.5rem;
+    min-height: 15rem;
     max-height: min(78svh, 46rem);
     background: var(--stage);
     overflow: hidden;
@@ -729,6 +1402,82 @@
 
   .frame > [hidden] {
     display: none;
+  }
+
+  /* Standing-distance caption bar docked cleanly below the camera stage so ankles never clip. */
+  .stage-caption {
+    padding: 0.85rem 1rem 0.95rem;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .caption-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .caption-mode {
+    color: var(--ink);
+  }
+
+  .caption-mode.alert-text {
+    color: var(--alert);
+  }
+
+  .caption-delivery {
+    margin-left: auto;
+    color: var(--muted);
+  }
+
+  .caption-delivery.confirmed {
+    color: var(--steady);
+  }
+
+  .caption-delivery.cut {
+    color: var(--warn);
+  }
+
+  .caption-action {
+    margin-left: auto;
+    min-height: 1.75rem;
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+  }
+
+  .caption-line {
+    margin: 0.375rem 0 0;
+    max-width: 68ch;
+    color: var(--ink);
+    font-size: 1.0625rem;
+    font-weight: 500;
+    line-height: 1.38;
+    letter-spacing: -0.01em;
+  }
+
+  .caption-line.muted-line {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  .cal-track {
+    height: 0.1875rem;
+    margin-top: 0.5rem;
+    background: var(--line);
+  }
+
+  .cal-track span {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+    transition: width 0.16s ease-out;
   }
 
   .idle {
@@ -765,7 +1514,7 @@
 
   .idle p {
     margin: 0;
-    max-width: 26rem;
+    max-width: 28rem;
     text-wrap: balance;
   }
 
@@ -815,7 +1564,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.375rem;
-    margin-top: 1rem;
+    margin-top: 0.875rem;
   }
 
   button {
@@ -834,8 +1583,8 @@
     white-space: nowrap;
     cursor: pointer;
     transition:
-      background-color 0.12s ease-out,
-      border-color 0.12s ease-out;
+      background-color 0.15s ease-out,
+      border-color 0.15s ease-out;
   }
 
   button:hover:not(:disabled) {
@@ -873,17 +1622,242 @@
   }
 
   button.primary {
-    min-height: 2.5rem;
-    margin-top: 1.25rem;
+    min-height: 2.375rem;
+    margin-top: 1.125rem;
     padding: 0 1.125rem;
     border-color: var(--ink);
     background: var(--ink);
     color: var(--bg);
   }
 
+  .voice-row button.primary {
+    margin-top: 0;
+    min-height: 2rem;
+    padding: 0 0.85rem 0 0.65rem;
+  }
+
   button.primary:hover {
     background: transparent;
     color: var(--ink);
+  }
+
+  .coach {
+    padding: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .target-block {
+    margin-top: 0.875rem;
+  }
+
+  .target-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+  }
+
+  .field-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+
+  .field-meta {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .target-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .target-buttons button {
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .coach-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 0.65rem;
+  }
+
+  .coach-controls button {
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+  }
+
+  .stop-btn {
+    border-color: var(--alert);
+    color: var(--ink);
+  }
+
+  .stop-btn.active {
+    background: var(--raised);
+    border-color: var(--ink);
+  }
+
+  .coach-empty {
+    margin: 0.875rem 0 0;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .comparison {
+    margin-top: 0.875rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .comp-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .comp-sub {
+    color: var(--ink);
+  }
+
+  .comp-row {
+    margin-top: 0.65rem;
+  }
+
+  .comp-row.current {
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .comp-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+  }
+
+  .comp-label {
+    color: var(--muted);
+  }
+
+  .comp-row.current .comp-label {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .comp-val {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+
+  .comp-val.steady {
+    color: var(--steady);
+  }
+
+  .comp-val.warn {
+    color: var(--warn);
+  }
+
+  .comp-bar {
+    margin: 0.35rem 0;
+    height: 0.3125rem;
+  }
+
+  .bar span.steady {
+    background: var(--steady);
+  }
+
+  .bar span.warn {
+    background: var(--warn);
+  }
+
+  .comp-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 0.75rem;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rep-log {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0.625rem 0 0;
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 0.3rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rep-log li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .rep-id {
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+  }
+
+  .rep-detail {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    text-align: right;
+  }
+
+  .rep-detail.muted {
+    color: var(--muted);
+  }
+
+  .cue-status {
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.65rem;
+    background: var(--stage);
+    border: 1px solid var(--line);
+  }
+
+  .cue-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .cue-badge.cut {
+    color: var(--warn);
+  }
+
+  .safety-note {
+    margin: 0.75rem 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.4;
   }
 
   .readout {
@@ -936,7 +1910,7 @@
     display: block;
     height: 100%;
     background: var(--ink);
-    transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .hint {
@@ -952,7 +1926,7 @@
   }
 
   .voice {
-    padding: 1rem 1.25rem;
+    padding: 1rem;
     border-bottom: 1px solid var(--line);
   }
 
@@ -964,19 +1938,27 @@
     margin-top: 0.75rem;
   }
 
+  .consent-list {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+
   .optin {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
     color: var(--muted);
     font-size: 0.8125rem;
+    line-height: 1.35;
     cursor: pointer;
     user-select: none;
   }
 
   .optin input {
     accent-color: var(--ink);
-    margin: 0;
+    margin: 0.15rem 0 0;
+    flex: none;
   }
 
   .voice-msg {
@@ -997,11 +1979,12 @@
 
   .note p {
     margin: 0;
+    max-width: 75ch;
     color: var(--muted);
     font-size: 0.75rem;
   }
 
-  @media (max-width: 56rem) {
+  @media (max-width: 60rem) {
     .demo {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: "view" "panel" "note";
@@ -1012,12 +1995,36 @@
     }
 
     .stage {
+      min-height: 16rem;
       max-height: 68svh;
     }
 
     .panel {
       border-left: 0;
       border-top: 1px solid var(--line);
+    }
+
+    .masthead {
+      flex-wrap: wrap;
+    }
+  }
+
+  @media (max-width: 30rem) {
+    .page {
+      padding: 0.625rem;
+    }
+
+    .stage-caption {
+      padding: 0.55rem 0.7rem 0.65rem;
+    }
+
+    .caption-line {
+      font-size: 0.9375rem;
+    }
+
+    .caption-delivery {
+      margin-left: 0;
+      width: 100%;
     }
   }
 
@@ -1030,7 +2037,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     button,
-    .bar span {
+    .bar span,
+    .cal-track span {
       transition: none;
     }
   }
