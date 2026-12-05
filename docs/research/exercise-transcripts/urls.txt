@@ -1,0 +1,16 @@
+# Vetted reuse-eligible YouTube URLs for wii-pt Phase 1 transcript collection
+# Retrieved/vetted: 2026-12-05
+#
+# Count: 0 confirmed reuse-eligible URLs from this server IP.
+# Reason:
+#   1. YouTube blocks yt-dlp metadata/license inspection from this server IP ("Sign in to confirm you're not a bot"),
+#      so YouTube's Creative Commons Attribution license field cannot be verified remotely without bypassing the gate.
+#   2. Verified federal agency policies do not grant blanket video PD clearance:
+#      - NIA (nia.nih.gov/about/policies) warns NIA-produced videos may contain copyrighted material.
+#      - VA Live Whole Health videos include external contractors; VA Gerofit multi-exercise routines need local
+#        description/caption verification for exact exercise coverage and employee-only authorship.
+#   3. Inspected NHS Trust pages hosting verbatim YouTube transcripts (CUH, Leeds, North Tees) carry Trust copyright
+#      with no Open Government Licence v3.0 reuse grant.
+#
+# See README.md and candidates-permission-needed.json (26 oEmbed-verified clinical candidates) plus
+# candidates-urls.txt for the one-command local license & caption check.

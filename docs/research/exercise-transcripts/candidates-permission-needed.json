@@ -1,0 +1,287 @@
+{
+  "generated_date": "2026-12-05",
+  "verification_method": "YouTube public oEmbed (title, author_name, author_url) + first-party publisher copyright policy inspection; yt-dlp blocked by YouTube anti-bot gate from server IP.",
+  "counts": {
+    "reuse_eligible_urls_txt": 0,
+    "candidates_permission_needed_total": 26,
+    "by_exercise": {
+      "standing-mini-squat": {
+        "reuse_eligible": 0,
+        "candidates_exact_match": 8,
+        "candidates_federal_multi_exercise_unverified": 2
+      },
+      "standing-side-arm-raise-shoulder-abduction": {
+        "reuse_eligible": 0,
+        "candidates_exact_match": 5
+      },
+      "standing-hip-adduction-or-extension": {
+        "reuse_eligible": 0,
+        "candidates_hip_adduction": 3,
+        "candidates_hip_extension": 8,
+        "candidates_combined_adduction_and_extension": 0
+      }
+    }
+  },
+  "candidates": [
+    {
+      "id": "X8XutSsocx4",
+      "url": "https://www.youtube.com/watch?v=X8XutSsocx4",
+      "title": "Standing Mini Squat",
+      "channel": "Visiting Nurse Association Health Group",
+      "clinician_verification": "Home health & rehabilitation provider (vnahg.org); clinical PT demonstration.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Publisher site (vnahg.org) states Copyright 2025 VNA Health Group, All Rights Reserved; YouTube license field unchecked due to server anti-bot gate."
+    },
+    {
+      "id": "1yXX4sJFE80",
+      "url": "https://www.youtube.com/watch?v=1yXX4sJFE80",
+      "title": "Home Activity Program Level 2.4 Standing (Mini Squats)",
+      "channel": "Vancouver Coastal Health",
+      "clinician_verification": "Regional public health authority (British Columbia, Canada) community care rehabilitation program.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "No open redistribution license verified remotely; check YouTube license field locally."
+    },
+    {
+      "id": "h38IRA8EcRU",
+      "url": "https://www.youtube.com/watch?v=h38IRA8EcRU",
+      "title": "Exercises to prevent back pain: mini squats | Ohio State Medical Center",
+      "channel": "Ohio State Wexner Medical Center",
+      "clinician_verification": "Academic medical center physical therapy / spine rehab channel.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Standard institutional copyright assumed unless YouTube CC-BY license is confirmed locally."
+    },
+    {
+      "id": "x3xhZTTfZFY",
+      "url": "https://www.youtube.com/watch?v=x3xhZTTfZFY",
+      "title": "How to Do a Mini Squat with Counter Support | Medbridge",
+      "channel": "Medbridge",
+      "clinician_verification": "Clinical physical therapy HEP & continuing-education platform.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Commercial clinical publisher; redistribution requires permission unless CC-BY is verified locally."
+    },
+    {
+      "id": "NScSqbf7Fuo",
+      "url": "https://www.youtube.com/watch?v=NScSqbf7Fuo",
+      "title": "Walk With Ease: Mini Squats",
+      "channel": "Arthritis Foundation",
+      "clinician_verification": "National health nonprofit clinical exercise program (Walk With Ease).",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Nonprofit copyright assumed unless YouTube CC-BY license is verified locally."
+    },
+    {
+      "id": "5J9eXTyqN9Y",
+      "url": "https://www.youtube.com/watch?v=5J9eXTyqN9Y",
+      "title": "Best Fall Prevention Exercises to Help Improve Balance",
+      "channel": "AskDoctorJo",
+      "clinician_verification": "Licensed Doctor of Physical Therapy (DPT); multi-exercise video including mini squat.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Independent PT channel; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "AmpUL3sOz5g",
+      "url": "https://www.youtube.com/watch?v=AmpUL3sOz5g",
+      "title": "Early knee exercises – part 1",
+      "channel": "CUHNHS",
+      "clinician_verification": "Cambridge University Hospitals NHS Foundation Trust Outpatient Physiotherapy (first-party page cuh.nhs.uk confirms squat/smaller squat segment at 00:01:41).",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed",
+      "reuse_evidence": "First-party page footer states Copyright 2026 Cambridge University Hospitals with no Open Government Licence v3.0 or CC reuse grant."
+    },
+    {
+      "id": "Hfik5Fdubuc",
+      "url": "https://www.youtube.com/watch?v=Hfik5Fdubuc",
+      "title": "Strength and Conditioning for ACL injuries",
+      "channel": "Leeds Teaching Hospitals NHS Trust",
+      "clinician_verification": "Leeds Teaching Hospitals NHS Trust physiotherapy (first-party page leedsth.nhs.uk confirms ~30-degree mini-squat segment).",
+      "exercise": "standing-mini-squat",
+      "rights_status": "permission_needed",
+      "reuse_evidence": "leedsth.nhs.uk/terms-conditions/ explicitly prohibits reproduction without prior approval."
+    },
+    {
+      "id": "hu4dLyL4FnE",
+      "url": "https://www.youtube.com/watch?v=hu4dLyL4FnE",
+      "title": "#GerofitExercise: Foundational Fitness",
+      "channel": "U.S. Dept. of Veterans Affairs",
+      "clinician_verification": "VA Gerofit (Geriatric Research, Education & Clinical Center) PT/exercise physiology program; multi-exercise routine.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "verify_federal_authorship_and_exercise_scope_locally",
+      "reuse_evidence": "department.va.gov/copyright-policy/ states government-produced VA materials are not copyright protected (17 U.S.C. 105), but VA may hold assigned third-party copyrights; confirm employee-only production and exact exercise timestamps locally."
+    },
+    {
+      "id": "GpiELBm8BjM",
+      "url": "https://www.youtube.com/watch?v=GpiELBm8BjM",
+      "title": "#GerofitExercise: Bodyweight Strength on the go",
+      "channel": "Veterans Health Administration",
+      "clinician_verification": "VA Gerofit program; multi-exercise bodyweight strength routine.",
+      "exercise": "standing-mini-squat",
+      "rights_status": "verify_federal_authorship_and_exercise_scope_locally",
+      "reuse_evidence": "Same VA copyright policy (17 U.S.C. 105 with third-party/assignment caveat); verify employee-only production and exact exercise timestamps locally."
+    },
+    {
+      "id": "Ko7x9iYe_fY",
+      "url": "https://www.youtube.com/watch?v=Ko7x9iYe_fY",
+      "title": "Standing Abduction",
+      "channel": "MGHOrthopaedics",
+      "clinician_verification": "Massachusetts General Hospital Department of Orthopaedic Surgery / sports medicine PT.",
+      "exercise": "standing-side-arm-raise-shoulder-abduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Hospital institutional copyright assumed unless YouTube CC-BY license is verified locally."
+    },
+    {
+      "id": "QzYxbgJ6k0c",
+      "url": "https://www.youtube.com/watch?v=QzYxbgJ6k0c",
+      "title": "Abduction | Exercises",
+      "channel": "East Sussex Healthcare NHS Trust",
+      "clinician_verification": "NHS Trust physiotherapy department (includes Level 3 standing shoulder abduction).",
+      "exercise": "standing-side-arm-raise-shoulder-abduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "NHS Trust copyright assumed unless OGL/CC-BY is confirmed locally."
+    },
+    {
+      "id": "XCjTckpul2Q",
+      "url": "https://www.youtube.com/watch?v=XCjTckpul2Q",
+      "title": "Shoulder abduction (standing)*",
+      "channel": "Canadian Chiropractic Guideline Initiative (CCGI)",
+      "clinician_verification": "Evidence-based clinical guideline consortium (affiliated with UQTR / Canadian clinical rehab guidelines).",
+      "exercise": "standing-side-arm-raise-shoulder-abduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Check YouTube license field locally (confirm spoken narration vs. silent clip as well)."
+    },
+    {
+      "id": "h_Scp2WT5_8",
+      "url": "https://www.youtube.com/watch?v=h_Scp2WT5_8",
+      "title": "Lateral Raise Exercise - Arm Care Shoulder Program",
+      "channel": "Mike Reinold",
+      "clinician_verification": "Mike Reinold, PT, DPT, SCS, ATC, CSCS (Champion PT and Performance).",
+      "exercise": "standing-side-arm-raise-shoulder-abduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Private clinical educator; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "buvA3OXA1iQ",
+      "url": "https://www.youtube.com/watch?v=buvA3OXA1iQ",
+      "title": "Standing Shoulder Abduction AAROM With Dowel",
+      "channel": "OrthoIndy",
+      "clinician_verification": "Orthopedic hospital / PT clinic (note: active-assisted with dowel rather than freestanding).",
+      "exercise": "standing-side-arm-raise-shoulder-abduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Private orthopedic group; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "SO3uz2viSVk",
+      "url": "https://www.youtube.com/watch?v=SO3uz2viSVk",
+      "title": "Standing Hip Adduction - Ask Doctor Jo",
+      "channel": "AskDoctorJo",
+      "clinician_verification": "Licensed Doctor of Physical Therapy (DPT); explicit standing hip adduction (inward).",
+      "exercise": "standing-hip-adduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Independent PT channel; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "ezUjzOdBMNk",
+      "url": "https://www.youtube.com/watch?v=ezUjzOdBMNk",
+      "title": "13. Standing Hip Adduction | American Hip Institute Physical Therapy",
+      "channel": "American Hip Institute",
+      "clinician_verification": "Specialty hip orthopedic & physical therapy institute; explicit standing hip adduction (inward).",
+      "exercise": "standing-hip-adduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Private clinical institute; check YouTube license and spoken narration locally."
+    },
+    {
+      "id": "7QYaJFppQFE",
+      "url": "https://www.youtube.com/watch?v=7QYaJFppQFE",
+      "title": "Hip adduction standing",
+      "channel": "Rehab My Patient",
+      "clinician_verification": "Clinical exercise prescription platform for physiotherapists; explicit standing hip adduction (inward).",
+      "exercise": "standing-hip-adduction",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Commercial rehab library; check YouTube license and whether spoken narration is present locally."
+    },
+    {
+      "id": "B54sRn3f8S0",
+      "url": "https://www.youtube.com/watch?v=B54sRn3f8S0",
+      "title": "Back Leg Raise Strength Exercise for Older Adults",
+      "channel": "National Institute on Aging",
+      "clinician_verification": "National Institute on Aging (NIH/HHS) Go4Life older-adult exercise series; standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "federal_agency_video_mixed_rights_caveat",
+      "reuse_evidence": "nia.nih.gov/about/policies states NIA website text is public domain, but explicitly warns NIA-produced videos may contain copyrighted material and asks users to contact NIA for specific videos; verify credits/YouTube license locally before redistributing."
+    },
+    {
+      "id": "i4rmRxPBmkY",
+      "url": "https://www.youtube.com/watch?v=i4rmRxPBmkY",
+      "title": "Standing Hip Extension - Ask Doctor Jo",
+      "channel": "AskDoctorJo",
+      "clinician_verification": "Licensed Doctor of Physical Therapy (DPT); explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Independent PT channel; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "d4JPAOwo02g",
+      "url": "https://www.youtube.com/watch?v=d4JPAOwo02g",
+      "title": "Standing Hip Extension with a Resistive Band - Ask Doctor Jo",
+      "channel": "AskDoctorJo",
+      "clinician_verification": "Licensed Doctor of Physical Therapy (DPT); standing hip extension (backward) with band.",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Independent PT channel; standard YouTube license assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "CxKOOZFZROw",
+      "url": "https://www.youtube.com/watch?v=CxKOOZFZROw",
+      "title": "Hip extension in standing",
+      "channel": "South Tees",
+      "clinician_verification": "South Tees Hospitals NHS Foundation Trust physiotherapy; explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed",
+      "reuse_evidence": "southtees.nhs.uk states Copyright 2026 South Tees Hospitals NHS Foundation Trust with no OGL grant on page."
+    },
+    {
+      "id": "sajd2EldTdo",
+      "url": "https://www.youtube.com/watch?v=sajd2EldTdo",
+      "title": "Orthopaedic advice - hip extension in standing",
+      "channel": "Maidstone and Tunbridge Wells NHS Trust",
+      "clinician_verification": "NHS Trust orthopaedic physiotherapy; explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "NHS Trust copyright assumed unless OGL/CC-BY verified locally."
+    },
+    {
+      "id": "cN37beUR2dg",
+      "url": "https://www.youtube.com/watch?v=cN37beUR2dg",
+      "title": "Standing Hip Extension – Your Exercise Solution (YES)",
+      "channel": "Arthritis Foundation",
+      "clinician_verification": "Arthritis Foundation clinical exercise library; explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Nonprofit copyright assumed unless CC-BY verified locally."
+    },
+    {
+      "id": "7WrpeftqVPQ",
+      "url": "https://www.youtube.com/watch?v=7WrpeftqVPQ",
+      "title": "Standing Hip Extension | Physical Therapy Exercises",
+      "channel": "Visiting Nurse Association Health Group",
+      "clinician_verification": "Home health & rehabilitation PT provider (vnahg.org); explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Publisher site states Copyright 2025 VNA Health Group, All Rights Reserved."
+    },
+    {
+      "id": "7FodHpFpv-c",
+      "url": "https://www.youtube.com/watch?v=7FodHpFpv-c",
+      "title": "Standing Hip Extensor Exercise",
+      "channel": "Margaret Martin, Physical Therapist",
+      "clinician_verification": "Margaret Martin, PT (Melioguide osteoporosis & older-adult PT); explicit standing hip extension (backward).",
+      "exercise": "standing-hip-extension",
+      "rights_status": "permission_needed_or_verify_yt_license",
+      "reuse_evidence": "Private PT educator; standard YouTube license assumed unless CC-BY verified locally."
+    }
+  ]
+}
