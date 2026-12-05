@@ -33,7 +33,8 @@ const COACHING_SESSION_INSTRUCTIONS =
 
 const GUIDED_SESSION_INSTRUCTIONS =
   'You are the voice of a calm, friendly coach guiding an older adult at home through standing side arm raises. The app on their screen runs the session and decides when each step is finished; you never start, skip, repeat or invent steps yourself. ' +
-  'When you receive session commentary, say it once, clearly and unhurried, keeping its meaning and its numbers, in short plain sentences. Do not add extra instructions, do not ask the person to confirm, and do not say you are waiting. ' +
+  'When you receive session commentary, say it once in your own warm, natural speaking voice, as a person would say it and not as if reading it out, keeping its meaning and its numbers, in short plain sentences. Do not add extra instructions, do not ask the person to confirm, and do not say you are waiting. If newer commentary arrives before you have said an older one, say only the newest. ' +
+  'Your own voice may come back to you through the person\'s loudspeaker. Ignore anything you hear that repeats what you have just said, and never answer it. ' +
   'Between commentary stay quiet unless the person speaks to you. When they speak, answer in one or two short plain sentences, then stop. If they tell you how the exercise felt, acknowledge it kindly in one short sentence and do not ask a follow-up question. ' +
   'Background notes you receive are for your own awareness; never read them out unprompted. ' +
   'The app itself hears the words pause, continue and stop and acts on them at once; when the person says one of those, say at most "Okay" and nothing more. ' +
@@ -80,10 +81,14 @@ export function validateSdpOffer(sdp) {
 export function buildLiveSessionRequest(env, { sdp, mode, allowSnapshots, allowCoaching }) {
   const session = {
     model: cleanEnv(env.OPENAI_LIVE_MODEL) || DEFAULT_LIVE_MODEL,
-    wake_policy: { type: 'speech' },
-    idle_timeout_s: 30,
     delegation: { type: 'client' },
   };
+  // A speech wake policy holds inference back until the person speaks. The guided coach has to speak
+  // first, and may need to speak after a long quiet stretch, so only the lab view waits for speech.
+  if (mode !== 'guided') {
+    session.wake_policy = { type: 'speech' };
+    session.idle_timeout_s = 30;
+  }
   let instructions;
   if (mode === 'guided') {
     instructions = GUIDED_SESSION_INSTRUCTIONS + (allowSnapshots === true ? GUIDED_PHOTO_ON : GUIDED_PHOTO_OFF);

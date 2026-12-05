@@ -27,6 +27,14 @@ delegation with a quiet note, so a stale answer is never spoken. Ending the call
 flight. If the helper fails or times out (12 s), the coach is told to say so in one sentence; nothing
 is made up.
 
+## Who speaks first
+
+The lab call (`mode` not `guided`) is created with `wake_policy: { type: "speech" }` and
+`idle_timeout_s: 30`, so the model waits for the person. The guided session leaves both out: its
+coach has to give the first instruction, and a call that waits for speech cannot. Inference
+therefore stays active for the length of a guided call, which ends when the session ends or the
+person presses Stop.
+
 ## Fast setting
 
 Requests to the thinking model carry `service_tier: "fast"`, OpenAI's documented Fast mode for the

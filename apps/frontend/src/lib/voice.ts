@@ -14,6 +14,8 @@ export interface VoiceState {
   /** Why the last call failed, so the guided view can explain it in its own plain words. */
   errorKind: VoiceErrorKind | null;
   micEnabled: boolean;
+  /** The browser is still asking the person whether the microphone may be used. */
+  micPending: boolean;
   thinking: ThinkingStatus | null;
 }
 
@@ -82,8 +84,6 @@ export interface VoiceController {
   sendInstructions: (text: string) => boolean;
   /** Stops sending microphone audio without ending the call. */
   setMicEnabled: (enabled: boolean) => void;
-  /** Keeps the coach's audio silent on this device while something else is speaking. */
-  holdOutput: (held: boolean) => void;
   /** Keeps the coach's voice silent for as long as the person has sound switched off. */
   silenceOutput: (silent: boolean) => void;
   /** Drops any question the thinking model is still working on. */
@@ -198,6 +198,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     userSpeaking: false,
     errorKind: null,
     micEnabled: true,
+    micPending: false,
     thinking: null,
   };
   const guided = options.mode === "guided";
@@ -222,8 +223,14 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
   let safetyCheckedLen = 0;
   const inFlightDelegations = new Set<string>();
   let thinkingAbort: AbortController | null = null;
-  let outputHeld = false;
   let outputSilenced = false;
+  // Guided mode: what the coach has just been saying, so its own voice coming back through the
+  // microphone is not mistaken for the person.
+  let coachWords: string[] = [];
+  let coachQuietAt = -Infinity;
+  let micVoiceAt = -Infinity;
+  let heldInput = "";
+  let heldInputTimer: number | null = null;
   let userUtterance = "";
   let lastUserDeltaAt = 0;
   let coachSpokeSinceUser = false;
@@ -248,7 +255,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       muteSafetyTimer = null;
     }
     if (audioEl) {
-      audioEl.muted = muted || outputHeld || outputSilenced;
+      audioEl.muted = muted || outputSilenced;
     }
     if (state.locallyMuted !== muted) {
       emit({ locallyMuted: muted });
@@ -280,6 +287,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       coachSpokeSinceUser = true;
       options.onCoachAudioStart?.(now);
     } else {
+      coachQuietAt = now;
       options.onCoachAudioEnd?.(now);
       if (state.locallyMuted) {
         setLocalMute(false);
@@ -369,6 +377,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       }
 
       if (micSpeaking) {
+        if (!state.coachAudible) micVoiceAt = performance.now();
         micActiveMs += tickMs;
         micSilentMs = 0;
         if (!state.userSpeaking && micActiveMs >= 60) {
@@ -460,7 +469,12 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     commentaryEventToCue.clear();
     thinkingAbort?.abort();
     thinkingAbort = null;
-    outputHeld = false;
+    coachWords = [];
+    coachQuietAt = -Infinity;
+    micVoiceAt = -Infinity;
+    heldInput = "";
+    if (heldInputTimer !== null) window.clearTimeout(heldInputTimer);
+    heldInputTimer = null;
     userUtterance = "";
     coachSpokeSinceUser = false;
     emit({
@@ -469,6 +483,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       error: null,
       errorKind: null,
       micEnabled: true,
+      micPending: false,
       thinking: state.thinking?.state === "working" ? { ...state.thinking, state: "cancelled" } : state.thinking,
       snapshotStatus: null,
       standby: false,
@@ -679,8 +694,73 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     }
   }
 
+  const ECHO_TAIL_MS = 2500;
+  const ECHO_WORD_MEMORY = 90;
+
+  function wordsOf(text: string): string[] {
+    return text.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  }
+
+  function rememberCoachWords(text: string) {
+    const words = wordsOf(text);
+    if (words.length === 0) return;
+    coachWords = coachWords.concat(words).slice(-ECHO_WORD_MEMORY);
+  }
+
+  /** The coach is speaking, or stopped so recently that its last words can still be arriving as input. */
+  function echoWindowOpen(): boolean {
+    if (state.coachAudible && !state.locallyMuted) return true;
+    // Once the microphone itself has picked up a voice in the quiet after the coach, the person is talking.
+    return performance.now() - coachQuietAt < ECHO_TAIL_MS && micVoiceAt <= coachQuietAt;
+  }
+
+  // Input words that only repeat what the coach is saying are its own voice picked up by the
+  // microphone. Each word is judged by itself, so a real "stop" spoken over the coach still gets through.
+  function withoutEcho(text: string): string {
+    const said = new Set(coachWords);
+    return text
+      .split(/(\s+)/)
+      .filter((part) => {
+        const words = wordsOf(part);
+        return words.length === 0 || !words.every((word) => said.has(word));
+      })
+      .join("")
+      .replace(/\s+/g, " ");
+  }
+
+  function flushHeldInput() {
+    if (heldInputTimer !== null) window.clearTimeout(heldInputTimer);
+    heldInputTimer = null;
+    const held = heldInput;
+    heldInput = "";
+    const kept = withoutEcho(held);
+    if (kept.trim()) acceptTranscript(kept);
+  }
+
   function handleTranscriptDelta(delta: string) {
     if (!delta) return;
+    if (!guided) {
+      acceptTranscript(delta);
+      return;
+    }
+    if (!echoWindowOpen() && !heldInput) {
+      acceptTranscript(delta);
+      return;
+    }
+    // Words can arrive in pieces, so they are judged once whole.
+    heldInput += delta;
+    const cut = heldInput.search(/\s\S*$/);
+    if (cut > 0) {
+      const whole = heldInput.slice(0, cut);
+      heldInput = heldInput.slice(cut);
+      const kept = withoutEcho(whole);
+      if (kept.trim()) acceptTranscript(kept);
+    }
+    if (heldInputTimer !== null) window.clearTimeout(heldInputTimer);
+    heldInputTimer = window.setTimeout(flushHeldInput, 320);
+  }
+
+  function acceptTranscript(delta: string) {
     recentTranscript = (recentTranscript + delta).slice(-400);
     const now = performance.now();
     if (coachSpokeSinceUser || now - lastUserDeltaAt > USER_TURN_GAP_MS) {
@@ -743,6 +823,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
             : null;
       options.onCommentaryAppended?.(ackId ? commentaryEventToCue.get(ackId) : undefined);
     } else if (type === "session.output_transcript.delta" && typeof event.delta === "string") {
+      if (guided) rememberCoachWords(event.delta);
       options.onCoachTranscript?.(event.delta);
     } else if (type === "session.input_transcript.delta" && typeof event.delta === "string") {
       handleTranscriptDelta(event.delta);
@@ -765,7 +846,14 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       return;
     }
 
-    emit({ phase: "connecting", detail: "Requesting mic…", error: null, errorKind: null, snapshotStatus: null });
+    emit({
+      phase: "connecting",
+      detail: "Requesting mic…",
+      error: null,
+      errorKind: null,
+      snapshotStatus: null,
+      micPending: true,
+    });
 
     let granted: MediaStream;
     try {
@@ -784,6 +872,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     }
 
     micStream = granted;
+    emit({ micPending: false });
     for (const track of granted.getAudioTracks()) {
       track.onended = () => failCall(mine, "Microphone disconnected.");
     }
@@ -1013,6 +1102,8 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     startMockCall,
     sendCommentary(spokenText) {
       if (state.phase !== "live") return false;
+      // The coach may put the line in its own words, so the line itself is remembered as well.
+      rememberCoachWords(spokenText);
       setLocalMute(false);
       return sendEvent({
         type: "session.commentary.append",
@@ -1047,13 +1138,9 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       if (!enabled) setUserSpeaking(false);
       if (state.micEnabled !== enabled) emit({ micEnabled: enabled });
     },
-    holdOutput(held) {
-      outputHeld = held;
-      if (audioEl) audioEl.muted = held || state.locallyMuted || outputSilenced;
-    },
     silenceOutput(silent) {
       outputSilenced = silent;
-      if (audioEl) audioEl.muted = silent || outputHeld || state.locallyMuted;
+      if (audioEl) audioEl.muted = silent || state.locallyMuted;
     },
     cancelThinking() {
       thinkingAbort?.abort();

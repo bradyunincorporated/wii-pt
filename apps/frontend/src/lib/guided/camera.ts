@@ -2,13 +2,11 @@
 // and is never uploaded from here.
 
 import type { NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
-import { createTracker, drawPose, setMode, type Tracker } from "../pose";
+import { createTracker, setMode, type Tracker } from "../pose";
 import type { CameraProblem } from "./session";
 
 export interface PoseCameraOptions {
   getVideo: () => HTMLVideoElement | null;
-  getCanvas: () => HTMLCanvasElement | null;
-  shouldDrawOutline: () => boolean;
   onReady: () => void;
   onFail: (problem: CameraProblem) => void;
   onPose: (landmarks: NormalizedLandmark[] | null, timestampMs: number, width: number, height: number) => void;
@@ -64,8 +62,6 @@ export function createPoseCamera(options: PoseCameraOptions): PoseCamera {
       video.pause();
       video.srcObject = null;
     }
-    const canvas = options.getCanvas();
-    if (canvas) drawPose(canvas, null);
   }
 
   function fail(problem: CameraProblem) {
@@ -161,8 +157,6 @@ export function createPoseCamera(options: PoseCameraOptions): PoseCamera {
         }
         lastPoseTimestampMs = frameTimestampMs;
         const found = result.landmarks[0] ?? null;
-        const canvas = options.getCanvas();
-        if (canvas) drawPose(canvas, options.shouldDrawOutline() ? found : null);
         options.onPose(found, frameTimestampMs, video.videoWidth || 1280, video.videoHeight || 720);
       }
       next();
