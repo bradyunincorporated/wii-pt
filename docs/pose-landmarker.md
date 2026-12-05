@@ -2,7 +2,7 @@
 
 The web app runs Google's MediaPipe Pose Landmarker in the browser. It draws the 33 body landmarks over a live camera view or an uploaded image and reports what the model returns: landmark count, mean landmark visibility (overall and per body region), time per inference, and whether inference ran on the GPU or CPU delegate.
 
-Everything is processed on the device. Camera frames and uploaded images are never sent to the backend or to any other service, and no audio is requested.
+Pose inference and standing mini-squat rep timing are processed on the device. Camera frames and uploaded images are never sent to the backend or to any other service unless the user explicitly enables on-demand single-frame voice snapshots during a call (see [docs/gpt-live-call-button-plan.md](gpt-live-call-button-plan.md) and [docs/proactive-coaching.md](proactive-coaching.md)).
 
 ## Behaviour
 
@@ -26,6 +26,7 @@ The model is not committed. `npm run assets` (run automatically before `npm run 
 
 SHA-256 of the pinned model: `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`
 
-## Out of scope
+## Related features
 
-Exercise scoring, coaching, accounts, voice, uploads, and any hosted model API.
+- Local standing mini-squat rep segmentation, comparison, caption-only mode, and opt-in proactive voice cues: [docs/proactive-coaching.md](proactive-coaching.md).
+- Optional WebRTC voice call and opt-in single-still snapshot endpoint: [docs/gpt-live-call-button-plan.md](gpt-live-call-button-plan.md).

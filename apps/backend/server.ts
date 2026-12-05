@@ -12,6 +12,9 @@ const JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const SNAPSHOT_DELEGATION_INSTRUCTIONS =
   "Only when the user asks what you can see on their webcam right now, delegate to the client to inspect one still webcam frame. Never claim to observe motion from a single still frame. For all other conversation, answer directly without delegating.";
 
+const COACHING_SESSION_INSTRUCTIONS =
+  "Proactive movement coaching is enabled. Stay silent while the user exercises unless directly addressed or given session commentary to speak. Keep spoken coaching cues under 10 words, calm, and purely observational from provided measurements. Never diagnose, judge pain or safety, claim clinical test equivalence, or suggest progression. If the user mentions pain, dizziness, or unsteadiness, tell them calmly to stop and rest.";
+
 const VISION_INSTRUCTIONS =
   "You are inspecting ONE still webcam frame captured on demand. Answer the user's question in 1-2 short, plain sentences using only what is clearly visible in this single frame. Never claim to observe movement, speed, or repetition from a still image. If the relevant part is out of frame or unclear, say so plainly.";
 
@@ -73,7 +76,11 @@ app.post("/api/voice/session", express.json({ limit: "32kb" }), async (req, res)
     res.status(503).json({ error: "Voice API is not configured." });
     return;
   }
-  const { sdp, allowSnapshots } = (req.body ?? {}) as { sdp?: unknown; allowSnapshots?: unknown };
+  const { sdp, allowSnapshots, allowCoaching } = (req.body ?? {}) as {
+    sdp?: unknown;
+    allowSnapshots?: unknown;
+    allowCoaching?: unknown;
+  };
   if (typeof sdp !== "string" || !sdp.startsWith("v=0") || sdp.length > 24_000) {
     res.status(400).json({ error: "Invalid SDP offer." });
     return;
@@ -84,8 +91,14 @@ app.post("/api/voice/session", express.json({ limit: "32kb" }), async (req, res)
     idle_timeout_s: 30,
     delegation: { type: "client" },
   };
-  if (allowSnapshots === true) {
-    session.instructions = SNAPSHOT_DELEGATION_INSTRUCTIONS;
+  const instructions = [
+    allowSnapshots === true ? SNAPSHOT_DELEGATION_INSTRUCTIONS : "",
+    allowCoaching === true ? COACHING_SESSION_INSTRUCTIONS : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (instructions) {
+    session.instructions = instructions;
   }
   try {
     const upstream = await fetch(`${openaiBase()}/v1/live/sessions`, {

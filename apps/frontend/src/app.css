@@ -23,6 +23,8 @@
   --dim: oklch(0.5 0 0);
   --muted: oklch(0.72 0 0);
   --ink: oklch(0.97 0 0);
+  --steady: oklch(0.8 0.13 155);
+  --warn: oklch(0.81 0.14 78);
   --alert: oklch(0.68 0.2 33);
   --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
