@@ -24,7 +24,7 @@
   const DEFAULT_SETTINGS: Settings = {
     talkWithCoach: true,
     readAloud: true,
-    allowPhoto: false,
+    allowPhoto: true,
     raisesPerSet: 8,
   };
 
@@ -34,8 +34,7 @@
       return {
         talkWithCoach: typeof stored.talkWithCoach === "boolean" ? stored.talkWithCoach : DEFAULT_SETTINGS.talkWithCoach,
         readAloud: typeof stored.readAloud === "boolean" ? stored.readAloud : DEFAULT_SETTINGS.readAloud,
-        // Sending a photo is asked for afresh on each device and is never switched on by default.
-        allowPhoto: stored.allowPhoto === true,
+        allowPhoto: stored.allowPhoto ?? DEFAULT_SETTINGS.allowPhoto,
         raisesPerSet: RAISE_CHOICES.includes(stored.raisesPerSet as number)
           ? (stored.raisesPerSet as number)
           : DEFAULT_SETTINGS.raisesPerSet,
@@ -422,11 +421,9 @@
             <input type="checkbox" role="switch" bind:checked={settings.allowPhoto} onchange={saveSettings} />
             <span class="track" aria-hidden="true"></span>
             <span class="words">
-              <strong>Let the coach look when I ask</strong>
+              <strong>Let the coach use the camera</strong>
               <span>
-                When on, asking the coach how you look, such as “is this too high?”, sends one still photo from your
-                camera to the coach service. No
-                other photo is sent, and never video.
+                The coach can request a still photo when it helps.
               </span>
             </span>
           </label>

@@ -8,6 +8,7 @@ import {
   buildLiveSessionRequest,
   buildThinkingRequest,
   extractResponseText,
+  requestsCameraFrame,
   parseThinkInput,
   resolveThinkingConfig,
   servedServiceTier,
@@ -140,6 +141,9 @@ async function handleVoiceRoute(req, env, url) {
       );
     }
     const payload = await upstream.json().catch(() => null);
+    if (checked.input.cameraAvailable && requestsCameraFrame(payload)) {
+      return Response.json({ requestFrame: true }, { headers: privateHeaders });
+    }
     const answer = extractResponseText(payload);
     if (!answer) return jsonError('The thinking model returned no answer.', 502);
     return Response.json(

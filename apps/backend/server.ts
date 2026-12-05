@@ -8,6 +8,7 @@ import {
   buildLiveSessionRequest,
   buildThinkingRequest,
   extractResponseText,
+  requestsCameraFrame,
   parseThinkInput,
   resolveThinkingConfig,
   servedServiceTier,
@@ -167,6 +168,10 @@ app.post(["/api/voice/think", "/api/voice/snapshot"], express.json({ limit: "384
       return;
     }
     const payload = await upstream.json().catch(() => null);
+    if (checked.input.cameraAvailable && requestsCameraFrame(payload)) {
+      res.json({ requestFrame: true });
+      return;
+    }
     const answer = extractResponseText(payload);
     if (!answer) {
       res.status(502).json({ error: "The thinking model returned no answer." });
