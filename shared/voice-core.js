@@ -42,7 +42,7 @@ const GUIDED_SESSION_INSTRUCTIONS =
   'When a question needs careful thought, or is about what the app can tell about their position, delegate it to the client helper and say its answer in your own plain words.';
 
 const GUIDED_PHOTO_ON =
-  " The person has allowed the helper to look at one still photo from their camera. Whenever they ask anything that needs eyes on them, delegate it at once, without asking them to confirm and without waiting for the words photo or screenshot: for example \"how is this?\", \"is this too high?\", \"am I doing it right?\", \"are my arms level?\", \"how do I look?\", \"can you see me?\". Never answer such a question from a guess, and never say you cannot see. Say what the helper reports in your own plain words. Never claim to see movement from a still photo.";
+  " Camera sharing is on. Delegate exercise and setup questions or comments to the helper promptly, even if the person never asks you to look. The helper decides whether to inspect a fresh frame. Say its answer naturally.";
 const GUIDED_PHOTO_OFF =
   ' You cannot see the person. Photos are switched off; if they ask what you can see, say that the photo setting is off and that they can turn it on in Settings.';
 
@@ -50,7 +50,7 @@ const THINKING_INSTRUCTIONS =
   'You are the careful background helper for a spoken home-exercise coach guiding an older adult through standing side arm raises. Answer the latest question in one or two short plain sentences that will be read aloud. Use the session notes when they help. ' +
   'If a still photo is attached, it was taken from their camera at the moment they asked, so words like "this" mean what the photo shows. Answer from it directly: describe only what is clearly visible in that single frame, never claim to see movement, speed or repetition from it, and say plainly when something is out of frame or unclear. ' +
   'When they ask whether their arms are too high, too low, level or right, say where the hands and elbows are compared with their own shoulders (below, about level with, or above shoulder height, and whether the two sides match), and add that about shoulder height is as far as this exercise goes. That is a description of the picture, not approval of their movement. ' +
-  'If no photo is attached, do not claim to see the person or guess at their position; say you could not get a look just now. ' +
+  'If a fresh_camera_frame tool is available, use it whenever seeing the person or setup would help your answer. For timing or general questions, answer without it. If the tool and a photo are both unavailable, use the notes without guessing what you cannot see. ' +
   'Never diagnose, never give medical advice, never say a movement is safe, correct or cleared for them, and never suggest changing how much they do. If pain, dizziness or unsteadiness is mentioned, say to stop and rest.';
 
 const LEGACY_VISION_INSTRUCTIONS =
@@ -124,7 +124,7 @@ export function parseThinkInput(body, { requireImage = false } = {}) {
   const cleanQuestion = typeof question === 'string' ? question.trim().slice(0, MAX_QUESTION_CHARS) : '';
   const cleanContext = typeof context === 'string' ? context.trim().slice(0, MAX_CONTEXT_CHARS) : '';
   if (!image && !cleanQuestion) return { error: 'Nothing to think about.', status: 400 };
-  return { input: { imageDataUrl: image, question: cleanQuestion, context: cleanContext } };
+  return { input: { cameraAvailable: body?.cameraAvailable === true && !image && !requireImage, imageDataUrl: image, question: cleanQuestion, context: cleanContext } };
 }
 
 /** Body for POST /v1/responses. Kept small: one short instruction block, one user turn, at most one image. */
@@ -142,6 +142,9 @@ export function buildThinkingRequest(config, input, { legacySnapshot = false } =
     content.push({ type: 'input_image', image_url: input.imageDataUrl, detail: 'auto' });
   }
   return {
+    ...(input.cameraAvailable && !legacySnapshot ? {
+      tools: [{ type: 'function', name: 'fresh_camera_frame', description: 'Inspect one current webcam still.', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }, strict: true }],
+    } : {}),
     model: config.model,
     service_tier: config.serviceTier,
     reasoning: { effort: config.reasoningEffort },
@@ -151,6 +154,11 @@ export function buildThinkingRequest(config, input, { legacySnapshot = false } =
     instructions: legacySnapshot ? LEGACY_VISION_INSTRUCTIONS : THINKING_INSTRUCTIONS,
     input: [{ role: 'user', content }],
   };
+}
+
+export function requestsCameraFrame(payload) {
+  return Array.isArray(payload?.output) && payload.output.some(item =>
+    item?.type === 'function_call' && item.name === 'fresh_camera_frame');
 }
 
 export function extractResponseText(payload) {

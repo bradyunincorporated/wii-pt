@@ -21,6 +21,7 @@ export interface ThinkingConfig {
 }
 
 export interface ThinkInput {
+  cameraAvailable: boolean;
   imageDataUrl: string | null;
   question: string;
   context: string;
@@ -41,6 +42,7 @@ export function buildThinkingRequest(
   input: ThinkInput,
   options?: { legacySnapshot?: boolean },
 ): Record<string, unknown>;
+export function requestsCameraFrame(payload: unknown): boolean;
 export function extractResponseText(payload: unknown): string;
 export function servedServiceTier(payload: unknown): string | null;
 export function isFastTier(tier: string | null): boolean;

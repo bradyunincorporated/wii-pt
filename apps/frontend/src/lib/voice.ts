@@ -107,25 +107,10 @@ const COACHING_OPT_IN_INSTRUCTION =
 const COACHING_OPT_OUT_INSTRUCTION =
   "Proactive movement coaching is now turned off. Stay silent unless the user speaks to you directly, and do not give unsolicited exercise cues.";
 
-// A question about how the person looks or is positioned right now needs a photo: "how is this?",
-// "is this too high?", "am I doing it right?". A passing "I see" or a question about anything else
-// must never send one.
-const PHOTO_QUESTION_RE = new RegExp(
-  [
-    "\\b(what (can|do|could) you see|(can|could|do|did) you see\\b|see me\\b|have a look|take a look|check (me|my|this|that)\\b)",
-    "\\blook(ing)? at (me|my|this|that|how)\\b",
-    "\\bhow('s| is| about| does| was)? (this|that)\\b|\\bhow (do|did) i look|\\bhow am i\\b|\\bhow are my\\b|\\bhow does it look",
-    "\\b(is|was|are|am) (this|that|i|my \\w+|these|they)\\b.{0,30}\\b(high|low|far|close|wide|straight|level|even|right|correct|ok|okay|good|enough|wrong|bent|crooked)\\b",
-    "\\btoo (high|low|far|wide|close)\\b|\\b(high|low|far|straight|level|wide) enough\\b",
-    "\\blike (this|that)\\b",
-    "\\b(doing|done) (it|this|that) (right|correctly|properly|wrong|okay|ok)\\b",
-  ].join("|"),
-  "i",
-);
 const USER_TURN_GAP_MS = 4000;
 
 const GUIDED_PHOTO_ON_INSTRUCTION =
-  "The person has now allowed the helper to look at one still photo from their camera. Whenever they ask anything that needs eyes on them, delegate it at once, without asking them to confirm and without waiting for the words photo or screenshot: for example \"how is this?\", \"is this too high?\", \"am I doing it right?\", \"are my arms level?\", \"how do I look?\", \"can you see me?\". Never answer such a question from a guess, and never say you cannot see. Say what the helper reports in your own plain words. Never claim to see movement from a still photo.";
+  "Camera sharing is on. Delegate exercise and setup questions or comments to the helper promptly, even if the person never asks you to look. The helper decides whether to inspect a fresh frame. Say its answer naturally.";
 const GUIDED_PHOTO_OFF_INSTRUCTION =
   "Photos are now switched off. You cannot see the person. If they ask what you can see, say the photo setting is off and that they can turn it on in Settings.";
 
@@ -541,47 +526,38 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       }
     }
     const question = (userUtterance || recentTranscript).trim().slice(-400);
-    // A photo leaves the device only when the setting is on and the person's own words need the coach to look.
-    const wantsPhoto = options.isSnapshotsAllowed() && PHOTO_QUESTION_RE.test(question);
-    const imageDataUrl = wantsPhoto ? options.captureFrame() : null;
-    const context = [
-      options.getThinkingContext?.() ?? "",
-      options.isSnapshotsAllowed()
-        ? imageDataUrl
-          ? "One still photo is attached."
-          : wantsPhoto
-            ? "The camera picture could not be read just now, so no photo is attached."
-            : "No photo is attached."
-        : "Photos are switched off, so you cannot see the person.",
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .slice(0, 600);
+    const context = options.getThinkingContext?.() ?? "";
+    const cameraAvailable = options.isSnapshotsAllowed();
     const base: ThinkingStatus = {
       state: "working",
       model: null,
       serviceTier: null,
       requestedServiceTier: null,
       ms: null,
-      withPhoto: Boolean(imageDataUrl),
+      withPhoto: false,
     };
     emit({ thinking: base });
     const started = performance.now();
 
     try {
-      const res = await fetch("/api/voice/think", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, context, ...(imageDataUrl ? { imageDataUrl } : {}) }),
-        signal: controller.signal,
-      });
-      const body = (await res.json().catch(() => null)) as {
-        answer?: unknown;
-        model?: unknown;
-        serviceTier?: unknown;
-        requestedServiceTier?: unknown;
-      } | null;
+      async function think(cameraAvailable: boolean, imageDataUrl: string | null = null) {
+        const res = await fetch("/api/voice/think", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, context, cameraAvailable, imageDataUrl }),
+          signal: controller.signal,
+        });
+        const body = await res.json().catch(() => null);
+        return { res, body };
+      }
+      let { res, body } = await think(cameraAvailable);
       if (mine !== callGen || controller.signal.aborted) return;
+      if (res.ok && cameraAvailable && body?.requestFrame === true) {
+        const frame = options.isSnapshotsAllowed() ? options.captureFrame() : null;
+        base.withPhoto = Boolean(frame);
+        ({ res, body } = await think(false, frame));
+        if (mine !== callGen || controller.signal.aborted) return;
+      }
       const answer = typeof body?.answer === "string" ? body.answer.trim() : "";
       if (!res.ok || !answer) {
         emit({ thinking: { ...base, state: "failed", ms: Math.round(performance.now() - started) } });

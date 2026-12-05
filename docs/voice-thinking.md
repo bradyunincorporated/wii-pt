@@ -17,9 +17,7 @@ person ⇄ gpt-live-1.1 (WebRTC, speech both ways)
 
 1. The live model hears a question it should not answer alone and raises a client delegation.
 2. The browser sends the person's last words and a short note of where the session is (step, count,
-   whether the camera can follow them) to `/api/voice/think`. A still photo is attached only when the
-   person has switched on "Let the coach look when I ask" and asks something that needs a look
-   ("what can you see?", "how is this?", "is this too high?").
+   whether the camera can follow them) to `/api/voice/think`. With camera sharing enabled, Terra can answer directly or request one fresh frame. A frame request triggers a second thinking call with the image, not another voice turn.
 3. The Worker and the Express backend build the same upstream request from `shared/voice-core.js`.
 4. The answer goes back to the live model against the same `delegation_id`, and the coach says it.
 
@@ -75,7 +73,7 @@ another value.
 - Microphone audio goes to OpenAI for the length of a session, only after the person presses Start
   with "Talk with the coach" on.
 - The camera picture is analysed in the browser. One still photo is sent only when the photo setting is
-  on and the person asks what the coach can see. The setting is off by default.
+  on and Terra requests it. The setting is on by default; saved opt-outs are respected.
 - Session notes sent with a question hold the step, the count and whether the camera can follow the
   person. They hold no measurements of range or quality.
 
