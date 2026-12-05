@@ -27,7 +27,12 @@
 
   const muscles = $derived(EXERCISE_MUSCLES[exercise]);
   const focusedInfo = $derived(
-    muscles.find((m) => m.id === selectedMuscle) ?? muscles[0] ?? null,
+    muscles.find((m) => m.id === selectedMuscle) ??
+      (exercise === "side-arm-raise" && frame.isShrugging
+        ? muscles.find((m) => m.id === "upper_trapezius")
+        : null) ??
+      muscles[0] ??
+      null,
   );
 
   // Clear out-of-scope muscle selection when exercise switches

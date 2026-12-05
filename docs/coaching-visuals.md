@@ -30,7 +30,7 @@
 | MPFB 3D coach character (`public/coach/mpfb-coach.glb`) | WebP + Meshopt compressed from `avatars/mpfb.glb` (`6318ff8`) | Created with Blender & MakeHuman MPFB; documented in `met4citizen/TalkingHead` README | **CC0 1.0 Public Domain** |
 | Coach exercise animations (`coach-avatar-engine.ts`) | Procedural quaternion keyframes | Authored in this repository (no Mixamo FBX assets redistributed) | Repository licence |
 | `pixi.js` | 8.23.0 | https://github.com/pixijs/pixijs | MIT |
-| `three` | 0.187.0 | https://github.com/mrdoob/three.js | MIT |
+| `three` | 0.186.0 | https://github.com/mrdoob/three.js | MIT |
 | Anatomical muscle & body-shell meshes (`public/anatomy/bodyparts3d-muscles.glb`) | BodyParts3D (`FMA7163` skin + 36 bilateral FMA muscle STL structures, simplified & Meshopt compressed) | **BodyParts3D, © The Database Center for Life Science**, https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html (updated 2025-02-27) | **CC BY 4.0 International** |
 
 ## Real-Device Manual Verification Steps

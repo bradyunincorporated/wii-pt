@@ -79,9 +79,26 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
   let height = initH;
   let destroyed = false;
   let wasInZone = false;
+  let lastExercise: ExerciseId | null = null;
   let lastBurstAt = 0;
   let lastRenderAt = performance.now();
+  let sparkRafId: number | null = null;
+  let lastReducedMotion = false;
   const sparks: Spark[] = [];
+
+  function scheduleSparkDrain() {
+    if (destroyed || sparkRafId !== null || sparks.length === 0) return;
+    sparkRafId = requestAnimationFrame(() => {
+      sparkRafId = null;
+      if (destroyed || sparks.length === 0) return;
+      const now = performance.now();
+      const dtSec = Math.min(0.1, Math.max(0.008, (now - lastRenderAt) / 1000));
+      lastRenderAt = now;
+      updateSparks(dtSec, lastReducedMotion);
+      app.renderer.render(app.stage);
+      if (sparks.length > 0) scheduleSparkDrain();
+    });
+  }
 
   function spawnBurst(cx: number, cy: number, count = 8) {
     const now = performance.now();
@@ -208,16 +225,30 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
         .stroke({ color: COLOR_ALERT, width: 2, alpha: 0.95 });
     }
 
-    // 2. Personal Practice Depth Arc beside outer hip
+    // 2. Personal Practice Depth Arc cleanly outside the outer silhouette
     const torsoPx = Math.max(70, frame.torsoLength * height);
-    const targetDropPx = Math.max(28, frame.targetHipDropNorm * torsoPx);
+    const targetDropPx = Math.max(34, frame.targetHipDropNorm * torsoPx);
     const topY = hipMidY - frame.hipDropNorm * torsoPx;
-    const arcRadius = Math.max(58, targetDropPx * 1.45);
+    const arcRadius = Math.max(66, targetDropPx * 1.55);
     const outerHipX = Math.max(lHip.x, rHip.x) * width;
-    const arcCenterX = Math.min(width - arcRadius - 14, outerHipX - arcRadius + 46);
+    const outerBodyX =
+      Math.max(
+        lHip.x,
+        rHip.x,
+        frame.leftShoulder?.x ?? lHip.x,
+        frame.rightShoulder?.x ?? rHip.x,
+        frame.leftElbow?.x ?? lHip.x,
+        frame.rightElbow?.x ?? rHip.x,
+        frame.leftWrist?.x ?? lHip.x,
+        frame.rightWrist?.x ?? rHip.x,
+        frame.leftKnee?.x ?? lHip.x,
+        frame.rightKnee?.x ?? rHip.x,
+      ) * width;
+    const arcOuterX = Math.min(width - 20, Math.max(outerHipX + 68, outerBodyX + 34));
+    const arcCenterX = arcOuterX - arcRadius;
     const arcCenterY = topY + targetDropPx * 0.5;
-    const startAngle = -0.55;
-    const endAngle = 0.55;
+    const startAngle = -0.58;
+    const endAngle = 0.58;
 
     strokeArc(gBacking, arcCenterX, arcCenterY, arcRadius, startAngle, endAngle, {
       color: COLOR_BACKING,
@@ -438,6 +469,14 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
     reducedMotion: boolean,
   ) {
     if (destroyed) return;
+    lastReducedMotion = reducedMotion;
+    if (lastExercise !== exercise) {
+      lastExercise = exercise;
+      sparks.length = 0;
+      gSparks.clear();
+      wasInZone = false;
+    }
+
     const now = performance.now();
     const dtSec = Math.min(0.1, Math.max(0.004, (now - lastRenderAt) / 1000));
     lastRenderAt = now;
@@ -468,6 +507,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
 
     updateSparks(dtSec, reducedMotion);
     app.renderer.render(app.stage);
+    if (sparks.length > 0) scheduleSparkDrain();
   }
 
   function resize(nextW: number, nextH: number) {
@@ -484,6 +524,10 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    if (sparkRafId !== null) {
+      cancelAnimationFrame(sparkRafId);
+      sparkRafId = null;
+    }
     sparks.length = 0;
     try {
       const gl = (app.renderer as unknown as { gl?: WebGLRenderingContext | null }).gl;

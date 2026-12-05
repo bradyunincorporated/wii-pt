@@ -101,6 +101,7 @@ export interface CoachAvatarEngineOptions {
   tempo: DemoTempo;
   playing: boolean;
   reducedMotion: boolean;
+  signal?: AbortSignal;
   onProgress?: (percent: number) => void;
   onTelemetry?: (telemetry: CoachDemoTelemetry) => void;
 }
@@ -214,7 +215,31 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
     throw new Error("WebGL2 unavailable");
   }
 
-  let destroyed = false;
+  let destroyed = Boolean(opts.signal?.aborted);
+  opts.signal?.addEventListener(
+    "abort",
+    () => {
+      destroyed = true;
+    },
+    { once: true },
+  );
+  if (destroyed) {
+    throw new Error("Aborted");
+  }
+
+  // Dedicated AudioContext with safe resume/suspend guards so TalkingHead's unawaited
+  // stop()/start() calls never emit unhandled InvalidStateError when closed on rapid toggle-off.
+  const audioCtx = new AudioContext();
+  const rawResume = audioCtx.resume.bind(audioCtx);
+  const rawSuspend = audioCtx.suspend.bind(audioCtx);
+  audioCtx.resume = () => (audioCtx.state === "closed" ? Promise.resolve() : rawResume().catch(() => {}));
+  audioCtx.suspend = () => (audioCtx.state === "closed" ? Promise.resolve() : rawSuspend().catch(() => {}));
+
+  const safeCloseAudio = () => {
+    if (audioCtx.state !== "closed") {
+      void audioCtx.close().catch(() => {});
+    }
+  };
   let currentExercise: ExerciseId = opts.exercise;
   let currentTempo: DemoTempo = opts.tempo;
   let isPlaying: boolean = opts.playing;
@@ -252,6 +277,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
   }
 
   const head = new TalkingHead(opts.host, {
+    audioCtx,
     ttsEndpoint: "N/A",
     lipsyncModules: [],
     cameraView: "full",
@@ -303,14 +329,16 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
   } catch (err) {
     try {
       head.dispose();
-      void head.audioCtx?.close().catch(() => {});
     } catch {}
+    safeCloseAudio();
     throw err;
   }
 
   if (destroyed) {
-    head.dispose();
-    void head.audioCtx?.close().catch(() => {});
+    try {
+      head.dispose();
+    } catch {}
+    safeCloseAudio();
     throw new Error("Aborted");
   }
 
@@ -560,11 +588,7 @@ export async function createCoachAvatarEngine(opts: CoachAvatarEngineOptions): P
       try {
         head.dispose();
       } catch {}
-      try {
-        if (head.audioCtx && head.audioCtx.state !== "closed") {
-          void head.audioCtx.close().catch(() => {});
-        }
-      } catch {}
+      safeCloseAudio();
     },
   };
 }

@@ -59,6 +59,7 @@
 
   onMount(() => {
     const myGen = ++mountGen;
+    const abortController = new AbortController();
 
     const audioEvents = ["loadedmetadata", "play", "playing", "emptied", "pause", "volumechange"] as const;
     const handleAudioChange = () => syncAudio();
@@ -78,6 +79,7 @@
           tempo,
           playing,
           reducedMotion: prefersReducedMotion(),
+          signal: abortController.signal,
           onProgress: (pct) => {
             if (myGen === mountGen) progress = pct;
           },
@@ -108,6 +110,7 @@
 
     return () => {
       mountGen += 1;
+      abortController.abort();
       if (audioEl) {
         for (const ev of audioEvents) {
           audioEl.removeEventListener(ev, handleAudioChange);
@@ -137,6 +140,10 @@
         {progress}%
       {:else if telemetry.lipSyncActive}
         {telemetry.speakingNow ? "Speaking" : "Voice live"}
+      {:else if voicePhase === "live"}
+        Voice live
+      {:else if voicePhase === "connecting"}
+        Connecting
       {:else}
         Call off
       {/if}

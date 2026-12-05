@@ -131,9 +131,9 @@
     }
   }
 
-  function refreshVisualFrame() {
+  function refreshVisualFrame(timestampMs?: number) {
     if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
-      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
+      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise, timestampMs);
     }
   }
 
@@ -695,7 +695,7 @@
         feedPoseFrame(frameLandmarks: NormalizedLandmark[] | null, timestampMs: number) {
           landmarks = frameLandmarks;
           drawPose(canvas, frameLandmarks);
-          refreshVisualFrame();
+          refreshVisualFrame(timestampMs);
           summary = frameLandmarks ? summarize(frameLandmarks, 33) : null;
           analyzed = true;
           feedCoachingPose(frameLandmarks, timestampMs, true);
