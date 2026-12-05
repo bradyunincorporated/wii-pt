@@ -23,6 +23,18 @@
     type CueRecord,
     type SessionMemory,
   } from "./lib/coaching-policy";
+  import { createKinematicsAnalyzer, type MovementVisualFrame } from "./lib/visuals/kinematics";
+  import {
+    loadVisualPrefs,
+    saveVisualPrefs,
+    type CoachingVisualsPrefs,
+    type DemoTempo,
+    type ExerciseId,
+  } from "./lib/visuals/preferences";
+  import VisualsControls from "./components/VisualsControls.svelte";
+  import TargetOverlay from "./components/TargetOverlay.svelte";
+  import CoachAvatarCard from "./components/CoachAvatarCard.svelte";
+  import MuscleGuideCard from "./components/MuscleGuideCard.svelte";
 
   type Source = "idle" | "camera" | "image";
   interface Problem {
@@ -105,6 +117,25 @@
     safetyHold: { active: false, reason: null, triggeredAtS: null },
     deferredRestNote: null,
   });
+
+  // Read-only optional coaching visuals state (isolated from local rep policy & voice engine).
+  let visualPrefs = $state<CoachingVisualsPrefs>(loadVisualPrefs());
+  const kinematicsAnalyzer = createKinematicsAnalyzer();
+  let visualFrame = $state<MovementVisualFrame>(kinematicsAnalyzer.update(null, "mini-squat"));
+
+  function updateVisualPrefs(patch: Partial<CoachingVisualsPrefs>) {
+    visualPrefs = { ...visualPrefs, ...patch };
+    saveVisualPrefs(visualPrefs);
+    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
+      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
+    }
+  }
+
+  function refreshVisualFrame(timestampMs?: number) {
+    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
+      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise, timestampMs);
+    }
+  }
 
   let video: HTMLVideoElement;
   let image: HTMLImageElement;
@@ -371,6 +402,8 @@
       image?.removeAttribute("src");
     }
     landmarks = null;
+    kinematicsAnalyzer.reset();
+    visualFrame = kinematicsAnalyzer.update(null, visualPrefs.exercise);
     if (canvas) drawPose(canvas, null);
     squatTracker.cancelCandidate();
     squatTracker.resetCalibration();
@@ -404,6 +437,7 @@
   function show(result: PoseLandmarkerResult, milliseconds: number) {
     landmarks = result.landmarks[0] ?? null;
     drawPose(canvas, landmarks);
+    refreshVisualFrame();
     summary = landmarks ? summarize(landmarks, result.worldLandmarks[0]?.length ?? 0) : null;
     inferenceMs = milliseconds;
     analyzed = true;
@@ -552,6 +586,7 @@
         } else {
           landmarks = found;
           drawPose(canvas, found);
+          refreshVisualFrame();
         }
 
         feedCoachingPose(found, frameTimestampMs);
@@ -660,6 +695,7 @@
         feedPoseFrame(frameLandmarks: NormalizedLandmark[] | null, timestampMs: number) {
           landmarks = frameLandmarks;
           drawPose(canvas, frameLandmarks);
+          refreshVisualFrame(timestampMs);
           summary = frameLandmarks ? summarize(frameLandmarks, 33) : null;
           analyzed = true;
           feedCoachingPose(frameLandmarks, timestampMs, true);
@@ -743,36 +779,62 @@
         {/if}
       </p>
 
-      <div class="stage" style:--ratio={ratio}>
-        <div class="frame" class:mirrored>
-          <video
-            bind:this={video}
-            hidden={source !== "camera"}
-            playsinline
-            muted
-            onresize={() => {
-              if (video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
-            }}
-          ></video>
-          <img bind:this={image} hidden={source !== "image"} alt="Your uploaded file" />
-          <canvas bind:this={canvas} aria-hidden="true"></canvas>
+      <div class="stage-row" class:with-coach={visualPrefs.coachAvatar}>
+        <div class="stage" style:--ratio={ratio}>
+          <div class="frame" class:mirrored>
+            <video
+              bind:this={video}
+              hidden={source !== "camera"}
+              playsinline
+              muted
+              onresize={() => {
+                if (video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+              }}
+            ></video>
+            <img bind:this={image} hidden={source !== "image"} alt="Your uploaded file" />
+            <canvas bind:this={canvas} aria-hidden="true"></canvas>
+          </div>
+
+          {#if visualPrefs.spatialTargets}
+            <TargetOverlay
+              {mirrored}
+              activeMedia={source !== "idle"}
+              exercise={visualPrefs.exercise}
+              frame={visualFrame}
+              onRecalibrate={() => {
+                kinematicsAnalyzer.recalibrate();
+                refreshVisualFrame();
+              }}
+            />
+          {/if}
+
+          {#if source === "idle"}
+            <div class="idle" aria-live="polite">
+              {#if busy}
+                <p class="idle-title">{busy}</p>
+              {:else}
+                {#if problem}
+                  <p class="idle-title"><span class="mark alert" aria-hidden="true"></span>{problem.title}</p>
+                  <p class="idle-detail">{problem.detail}</p>
+                {:else}
+                  <p class="idle-title">See your pose, live</p>
+                  <p class="idle-detail">Frames and mini-squat timing stay on this device. Place any support chair to your side.</p>
+                {/if}
+                <button class="primary" type="button" onclick={startCamera}>Start camera</button>
+              {/if}
+            </div>
+          {/if}
         </div>
 
-        {#if source === "idle"}
-          <div class="idle" aria-live="polite">
-            {#if busy}
-              <p class="idle-title">{busy}</p>
-            {:else}
-              {#if problem}
-                <p class="idle-title"><span class="mark alert" aria-hidden="true"></span>{problem.title}</p>
-                <p class="idle-detail">{problem.detail}</p>
-              {:else}
-                <p class="idle-title">See your pose, live</p>
-                <p class="idle-detail">Frames and mini-squat timing stay on this device. Place any support chair to your side.</p>
-              {/if}
-              <button class="primary" type="button" onclick={startCamera}>Start camera</button>
-            {/if}
-          </div>
+        {#if visualPrefs.coachAvatar}
+          <CoachAvatarCard
+            exercise={visualPrefs.exercise}
+            tempo={visualPrefs.tempo}
+            voicePhase={voice.phase}
+            locallyMuted={voice.locallyMuted}
+            getAudioElement={() => voiceAudio ?? null}
+            onSelectTempo={(tempo: DemoTempo) => updateVisualPrefs({ tempo })}
+          />
         {/if}
       </div>
 
@@ -850,6 +912,10 @@
           {/if}
         </div>
       {/if}
+
+      {#if visualPrefs.muscleGuide}
+        <MuscleGuideCard exercise={visualPrefs.exercise} frame={visualFrame} />
+      {/if}
     </section>
 
     <aside class="panel">
@@ -891,6 +957,17 @@
           <input bind:this={fileInput} type="file" accept="image/*" hidden onchange={chooseImage} />
         </div>
       </div>
+
+      <VisualsControls
+        coachAvatar={visualPrefs.coachAvatar}
+        spatialTargets={visualPrefs.spatialTargets}
+        muscleGuide={visualPrefs.muscleGuide}
+        exercise={visualPrefs.exercise}
+        onToggleCoach={() => updateVisualPrefs({ coachAvatar: !visualPrefs.coachAvatar })}
+        onToggleTargets={() => updateVisualPrefs({ spatialTargets: !visualPrefs.spatialTargets })}
+        onToggleMuscles={() => updateVisualPrefs({ muscleGuide: !visualPrefs.muscleGuide })}
+        onSelectExercise={(exercise: ExerciseId) => updateVisualPrefs({ exercise })}
+      />
 
       <section class="coach" aria-label="Mini-squat coach">
         <h2 class="strip">
@@ -1258,6 +1335,22 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+  }
+
+  .stage-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .stage-row.with-coach {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+
+  .stage-row.with-coach .stage {
+    height: 100%;
+    max-height: none;
   }
 
   .view > .strip {
@@ -1895,6 +1988,10 @@
     .demo {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: "view" "panel" "note";
+    }
+
+    .stage-row.with-coach {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .stage {
