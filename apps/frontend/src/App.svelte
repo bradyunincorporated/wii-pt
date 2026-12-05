@@ -17,6 +17,10 @@
     type SquatFrameSnapshot,
   } from "./lib/squat-tracker";
   import {
+    SideArmRaiseTracker,
+    type SideArmRaiseSnapshot,
+  } from "./lib/side-arm-raise-tracker";
+  import {
     CoachingPolicyEngine,
     describeDeliveryBadge,
     selectComparisonPair,
@@ -106,6 +110,7 @@
   let targetId = $state<PaceTargetId>(DEFAULT_PACE_TARGET);
   let coachPaused = $state(false);
   let coachSnapshot = $state<SquatFrameSnapshot | null>(null);
+  let sideArmRaiseSnapshot = $state<SideArmRaiseSnapshot | null>(null);
   let coachMemory = $state<SessionMemory>({
     set: 1,
     targetId: DEFAULT_PACE_TARGET,
@@ -124,8 +129,13 @@
   let visualFrame = $state<MovementVisualFrame>(kinematicsAnalyzer.update(null, "mini-squat"));
 
   function updateVisualPrefs(patch: Partial<CoachingVisualsPrefs>) {
+    const prevExercise = visualPrefs.exercise;
     visualPrefs = { ...visualPrefs, ...patch };
     saveVisualPrefs(visualPrefs);
+    if (patch.exercise && patch.exercise !== prevExercise) {
+      sideArmRaiseTracker.reset();
+      sideArmRaiseSnapshot = null;
+    }
     if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
       visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
     }
@@ -144,6 +154,7 @@
   let voiceAudio: HTMLAudioElement;
 
   const squatTracker = new SquatTracker(DEFAULT_COACHING_TUNABLES);
+  const sideArmRaiseTracker = new SideArmRaiseTracker();
 
   function cloneMemory(mem: SessionMemory): SessionMemory {
     return {
@@ -448,6 +459,28 @@
     if (coachPaused || coachMemory.safetyHold.active) {
       return;
     }
+    if (visualPrefs.exercise === "side-arm-raise") {
+      const frameWidth = video?.videoWidth || canvas?.width || 1280;
+      const frameHeight = video?.videoHeight || canvas?.height || 720;
+      const sarSnap = sideArmRaiseTracker.processFrame({
+        landmarks: found,
+        timestampMs: frameTimestampMs,
+        frameWidth,
+        frameHeight,
+        displayMirrored: mirrored,
+      });
+      if (
+        forceSync ||
+        sarSnap.closedRep !== null ||
+        sideArmRaiseSnapshot === null ||
+        sarSnap.phase !== sideArmRaiseSnapshot.phase ||
+        frameTimestampMs - lastCoachingPublishMs >= 160
+      ) {
+        sideArmRaiseSnapshot = sarSnap;
+        lastCoachingPublishMs = frameTimestampMs;
+      }
+      return;
+    }
     const prevCueCount = policyEngine.getMemory().cues.length;
     const snap = squatTracker.processFrame(found, frameTimestampMs);
     policyEngine.stepFrame(snap);
@@ -513,6 +546,8 @@
     if (mine !== session) return;
 
     squatTracker.resetAll();
+    sideArmRaiseTracker.reset();
+    sideArmRaiseSnapshot = null;
     policyEngine.resetSession();
     policyEngine.setTarget(targetId);
     policyEngine.setPaused(coachPaused, performance.now());
@@ -733,6 +768,7 @@
             voiceModeLabel,
             coachHeadlineState,
             snapshot: coachSnapshot,
+            sideArmRaiseSnapshot,
             memory: cloneMemory(policyEngine.getMemory()),
             voice: { ...voice },
             audioMuted: voiceAudio?.muted ?? false,
