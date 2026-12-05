@@ -26,7 +26,7 @@ Production (`deploy/worker.js` + `wrangler.jsonc`) serves the built Svelte app a
    - The client buffers recent user speech from `session.input_transcript.delta`.
    - When `session.delegation.created` fires, the client checks both opt-in and live webcam state (`source === "camera"`). It **never** starts the webcam silently and **never** captures uploaded images or desktop screens; if opt-in or camera is off, it immediately replies via `session.commentary.append` explaining that to the model.
    - Otherwise it captures **one fresh JPEG still** (≤768px wide, ≤350 KB `data:image/jpeg;base64,...`), shows `Inspecting 1 frame…` → `Snapshot sent (HH:MM:SS)` in the UI, and `POST`s `{ imageDataUrl, question }` to `/api/voice/snapshot`.
-   - The server strictly validates the base64 JPEG data URL (rejecting remote URLs or oversized payloads), never logs or stores the frame, and calls `POST https://api.openai.com/v1/responses` (`store: false`, `max_output_tokens: 120`, default `gpt-4.1-mini`) with a strict single-still prompt ("never claim to observe movement, speed, or repetition from a still image").
+   - The server strictly validates the base64 JPEG data URL (rejecting remote URLs or oversized payloads), never logs or stores the frame, and calls `POST https://api.openai.com/v1/responses` (`store: false`, `max_output_tokens: 120`, default `gpt-6.1-terra`) with a strict single-still prompt ("never claim to observe movement, speed, or repetition from a still image").
    - The client feeds the returned 1–2 sentence description back via `session.commentary.append` (`delegation_id`) so `gpt-live-1.1` speaks it naturally.
 
 ## 3. Teardown, Ownership & Guardrails
@@ -36,8 +36,8 @@ Production (`deploy/worker.js` + `wrangler.jsonc`) serves the built Svelte app a
 
 ## 4. Required Keys & Model Access
 
-- `OPENAI_API_KEY` (required): Worker secret (`npx wrangler secret put OPENAI_API_KEY`) or local shell env var; must have access to `POST /v1/live/sessions` (`gpt-live-1.1`) and `POST /v1/responses` (`gpt-4.1-mini`).
-- Optional overrides: `OPENAI_LIVE_MODEL` (default `gpt-live-1.1`), `OPENAI_VISION_MODEL` (default `gpt-4.1-mini`).
+- `OPENAI_API_KEY` (required): Worker secret (`npx wrangler secret put OPENAI_API_KEY`) or local shell env var; must have access to `POST /v1/live/sessions` (`gpt-live-1.1`) and `POST /v1/responses` (`gpt-6.1-terra`).
+- Optional overrides: `OPENAI_LIVE_MODEL` (default `gpt-live-1.1`), `OPENAI_VISION_MODEL` (default `gpt-6.1-terra`).
 
 ## 5. Remaining Live Checks (Not Yet Run)
 

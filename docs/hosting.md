@@ -15,7 +15,7 @@ npx wrangler secret put SESSION_KEY
 npx wrangler secret put OPENAI_API_KEY
 ```
 
-Use a random numeric PIN and a strong independent random session key (for example `openssl rand -hex 32`). `TEAM_PIN`, `SESSION_KEY`, and `OPENAI_API_KEY` are runtime secrets; never put them in git or in frontend environment variables. Optional overrides `OPENAI_LIVE_MODEL` (default `gpt-live-1.1`) and `OPENAI_VISION_MODEL` (default `gpt-4.1-mini`) can be set as Worker vars or local shell env vars. Until `TEAM_PIN` and `SESSION_KEY` exist the Worker refuses all requests; without `OPENAI_API_KEY` the voice endpoints return `503`. Rotating `TEAM_PIN` or `SESSION_KEY` invalidates existing sessions. Unlock cookies last seven days; login and voice routes limit attempts per IP.
+Use a random numeric PIN and a strong independent random session key (for example `openssl rand -hex 32`). `TEAM_PIN`, `SESSION_KEY`, and `OPENAI_API_KEY` are runtime secrets; never put them in git or in frontend environment variables. Optional overrides `OPENAI_LIVE_MODEL` (default `gpt-live-1.1`) and `OPENAI_VISION_MODEL` (default `gpt-6.1-terra`) can be set as Worker vars or local shell env vars. Until `TEAM_PIN` and `SESSION_KEY` exist the Worker refuses all requests; without `OPENAI_API_KEY` the voice endpoints return `503`. Rotating `TEAM_PIN` or `SESSION_KEY` invalidates existing sessions. Unlock cookies last seven days; login and voice routes limit attempts per IP.
 
 ## Automatic deploys
 
