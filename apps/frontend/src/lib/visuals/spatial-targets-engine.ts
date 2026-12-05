@@ -4,8 +4,8 @@ import type { ExerciseId } from "./preferences";
 
 const COLOR_BACKING = 0x111315;
 const COLOR_LINE = 0xcbd5e1;
-const COLOR_TARGET = 0x7ce8ff;
-const COLOR_TARGET_BRIGHT = 0xe6fbff;
+const DEFAULT_COLOR_TARGET = 0x7ce8ff;
+const DEFAULT_COLOR_TARGET_BRIGHT = 0xe6fbff;
 const COLOR_ALERT = 0xff9b54;
 
 interface Spark {
@@ -37,7 +37,21 @@ function hasWebGLSupport(): boolean {
   }
 }
 
-export async function createSpatialTargetsEngine(host: HTMLElement): Promise<SpatialTargetsEngine> {
+export interface SpatialTargetsOptions {
+  /** Colours for the arcs; the lab view's are used when left out. */
+  target?: number;
+  targetBright?: number;
+  /** The guided session leaves out the lab's shoulder line and its caution colouring. */
+  shoulderCeiling?: boolean;
+}
+
+export async function createSpatialTargetsEngine(
+  host: HTMLElement,
+  engineOptions: SpatialTargetsOptions = {},
+): Promise<SpatialTargetsEngine> {
+  const COLOR_TARGET = engineOptions.target ?? DEFAULT_COLOR_TARGET;
+  const COLOR_TARGET_BRIGHT = engineOptions.targetBright ?? DEFAULT_COLOR_TARGET_BRIGHT;
+  const showCeiling = engineOptions.shoulderCeiling !== false;
   if (!hasWebGLSupport()) {
     throw new Error("WebGL is unavailable in this browser.");
   }
@@ -311,11 +325,12 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
   function drawSideArmRaise(frame: MovementVisualFrame, reducedMotion: boolean) {
     const lSh = frame.leftShoulder!;
     const rSh = frame.rightShoulder!;
+    const shrugging = showCeiling && frame.isShrugging;
     const torsoPx = Math.max(70, frame.torsoLength * height);
     const radius = Math.max(64, Math.min(width * 0.24, torsoPx * 0.86));
 
     // 1. Soft horizontal "Relaxed-Shoulder Ceiling" line above shoulders
-    if (frame.shoulderCeilingY !== null) {
+    if (showCeiling && frame.shoulderCeilingY !== null) {
       const ceilY = frame.shoulderCeilingY * height;
       const minX = Math.max(20, Math.min(lSh.x, rSh.x) * width - radius * 0.55);
       const maxX = Math.min(width - 20, Math.max(lSh.x, rSh.x) * width + radius * 0.55);
@@ -325,7 +340,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
         .lineTo(maxX, ceilY)
         .stroke({ color: COLOR_BACKING, width: 6, alpha: 0.78 });
 
-      if (frame.isShrugging) {
+      if (shrugging) {
         gActive
           .moveTo(minX, ceilY)
           .lineTo(maxX, ceilY)
@@ -398,7 +413,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
       // Highlighted target zone (72°..85°)
       const zoneStartA = downAngle + sweepSign * ((72 * Math.PI) / 180);
       strokeArc(gGuides, cx, cy, radius, zoneStartA, targetA, {
-        color: frame.isShrugging ? COLOR_ALERT : COLOR_TARGET,
+        color: shrugging ? COLOR_ALERT : COLOR_TARGET,
         width: 4.5,
         alpha: 0.9,
       });
@@ -407,7 +422,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
       const curA = downAngle + sweepSign * ((clampedDeg * Math.PI) / 180);
       if (arm.deg > 16) {
         strokeArc(gActive, cx, cy, radius, startA, curA, {
-          color: frame.isShrugging ? COLOR_ALERT : COLOR_TARGET_BRIGHT,
+          color: shrugging ? COLOR_ALERT : COLOR_TARGET_BRIGHT,
           width: 3.25,
           alpha: 0.95,
         });
@@ -422,7 +437,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
         gActive
           .circle(px, py, degStep === frame.targetAbductionDeg ? 5.5 : 3.75)
           .fill({
-            color: reached ? (frame.isShrugging ? COLOR_ALERT : COLOR_TARGET_BRIGHT) : COLOR_BACKING,
+            color: reached ? (shrugging ? COLOR_ALERT : COLOR_TARGET_BRIGHT) : COLOR_BACKING,
             alpha: 0.95,
           })
           .stroke({
@@ -438,7 +453,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
       sparkX = rx;
       sparkY = ry;
 
-      if (frame.isShrugging) {
+      if (shrugging) {
         const s = 6.5;
         gActive
           .poly([rx, ry - s, rx + s, ry, rx, ry + s, rx - s, ry])
@@ -451,7 +466,7 @@ export async function createSpatialTargetsEngine(host: HTMLElement): Promise<Spa
           .stroke({ color: COLOR_BACKING, width: 2, alpha: 0.95 });
       }
 
-      if (arm.deg < 76 || frame.isShrugging) {
+      if (arm.deg < 76 || shrugging) {
         bothHit = false;
       }
     }

@@ -2,9 +2,9 @@
   import { onMount, tick } from "svelte";
   import { cubicOut, expoOut } from "svelte/easing";
   import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
+  import ArmGuide from "./components/guided/ArmGuide.svelte";
   import Icon, { type IconName } from "./components/guided/Icon.svelte";
   import { createPoseCamera } from "./lib/guided/camera";
-  import { drawPose } from "./lib/pose";
   import { clearDiary, dayStreak, loadDiary, type DiaryEntry, type Feeling } from "./lib/guided/diary";
   import { fromSideArmRaise } from "./lib/guided/movement";
   import {
@@ -14,11 +14,10 @@
     type SessionView,
   } from "./lib/guided/session";
   import { SideArmRaiseTracker } from "./lib/side-arm-raise-tracker";
+  import { createKinematicsAnalyzer, type MovementVisualFrame } from "./lib/visuals/kinematics";
   import { captureVideoFrame, type MockVoiceHandle } from "./lib/voice";
 
-  interface Settings extends SessionSettings {
-    showOutline: boolean;
-  }
+  type Settings = SessionSettings;
 
   const SETTINGS_KEY = "wiipt.settings.v1";
   const RAISE_CHOICES = [5, 8, 10, 12];
@@ -27,7 +26,6 @@
     readAloud: true,
     allowPhoto: false,
     raisesPerSet: 8,
-    showOutline: true,
   };
 
   function loadSettings(): Settings {
@@ -41,7 +39,6 @@
         raisesPerSet: RAISE_CHOICES.includes(stored.raisesPerSet as number)
           ? (stored.raisesPerSet as number)
           : DEFAULT_SETTINGS.raisesPerSet,
-        showOutline: typeof stored.showOutline === "boolean" ? stored.showOutline : DEFAULT_SETTINGS.showOutline,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };
@@ -54,13 +51,15 @@
   let confirmingClear = $state(false);
   let ratio = $state(16 / 9);
   let video = $state<HTMLVideoElement | null>(null);
-  let canvas = $state<HTMLCanvasElement | null>(null);
+  // Where the arms are, for the arcs drawn on the picture. Nothing else is drawn over the person.
+  let guideFrame = $state.raw<MovementVisualFrame | null>(null);
   let voiceAudio = $state<HTMLAudioElement | null>(null);
   let captionEl = $state<HTMLElement | null>(null);
   let headingEl = $state<HTMLElement | null>(null);
   let synthetic = false;
 
   const tracker = new SideArmRaiseTracker();
+  const armGuide = createKinematicsAnalyzer();
   let audioContext: AudioContext | null = null;
   let wakeLock: { release: () => Promise<void> } | null = null;
 
@@ -72,7 +71,11 @@
       if (previous.step !== next.step) onStepChange(previous.step, next.step);
     },
     captureFrame: () => captureVideoFrame(video),
-    resetTracker: () => tracker.reset(),
+    resetTracker: () => {
+      tracker.reset();
+      armGuide.reset();
+      guideFrame = null;
+    },
     stopCamera: () => {
       camera.stop();
       releaseWakeLock();
@@ -83,17 +86,21 @@
 
   const camera = createPoseCamera({
     getVideo: () => video,
-    getCanvas: () => canvas,
-    shouldDrawOutline: () => settings.showOutline,
     onReady: () => {
-      if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+      matchPicture();
       session.cameraReady();
     },
     onFail: (problem) => session.cameraFailed(problem),
     onPose: feedPose,
   });
 
+  // The picture's shape changes when a phone is turned; the frame and the arcs follow it.
+  function matchPicture() {
+    if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+  }
+
   function feedPose(landmarks: NormalizedLandmark[] | null, timestampMs: number, width: number, height: number) {
+    guideFrame = armGuide.update(landmarks, "side-arm-raise", timestampMs);
     const snapshot = tracker.processFrame({
       landmarks,
       timestampMs,
@@ -234,6 +241,15 @@
     return `${raises}${sets}`;
   }
 
+  // The arcs are shown only while lifting and only while the arms can be followed.
+  const guideOn = $derived(
+    view.step === "raising" &&
+      !view.paused &&
+      !view.cameraProblem &&
+      view.problem === "none" &&
+      Boolean(guideFrame?.hasPose && guideFrame.framingReady),
+  );
+
   const asking = $derived(view.awaitingAnswer && !view.paused);
   const sendsPhoto = $derived(settings.talkWithCoach && settings.allowPhoto);
 
@@ -289,23 +305,15 @@
         : { icon: "pause", text: "Paused.", tone: "plain" };
     }
     if (view.thinking?.state === "working") return { icon: "dots", text: "Thinking about your question", tone: "plain" };
-    if (view.hearing) return { icon: "mic", text: "I hear you", tone: "listen" };
-    if (view.speaking) {
-      if (view.narration === "coach") return { icon: "speaker", text: "Coach is speaking", tone: "plain" };
-      if (view.narration === "device") return { icon: "speaker", text: "Reading aloud", tone: "plain" };
-      return {
-        icon: "captions",
-        text: settings.readAloud ? "No sound on this device. Read the words above." : "Sound is off. Read the words above.",
-        tone: "plain",
-      };
-    }
+    if (view.hearing) return { icon: "mic", text: "Listening", tone: "listen" };
+    if (view.coachAudible) return { icon: "speaker", text: "Coach is speaking", tone: "plain" };
     if (view.awaitingAnswer) {
       return live
-        ? { icon: "mic", text: "Listening. Say it, or press a button.", tone: "listen" }
+        ? { icon: "mic", text: "Say it, or press a button.", tone: "listen" }
         : { icon: "check", text: "Press a button to answer.", tone: "plain" };
     }
-    if (view.voice === "connecting") return { icon: "dots", text: "Connecting the talking coach", tone: "plain" };
-    if (live) return { icon: "mic", text: "You can talk to me at any time.", tone: "plain" };
+    if (view.voice === "connecting") return { icon: "dots", text: "Connecting your coach…", tone: "plain" };
+    if (view.speaking && !settings.readAloud) return { icon: "captions", text: "Sound is off.", tone: "plain" };
     return { icon: "captions", text: "", tone: "plain" };
   });
 
@@ -316,23 +324,6 @@
     unsupported: "This browser can't use the camera",
     tracking: "Movement tracking did not load",
   };
-
-  // Keeps the outline canvas matched to its on-screen box so the lines stay on the person.
-  $effect(() => {
-    const target = canvas;
-    if (!target) return;
-    const observer = new ResizeObserver(() => {
-      const density = window.devicePixelRatio || 1;
-      const width = Math.round(target.clientWidth * density);
-      const height = Math.round(target.clientHeight * density);
-      if (target.width !== width || target.height !== height) {
-        target.width = width;
-        target.height = height;
-      }
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  });
 
   onMount(() => {
     const leave = () => {
@@ -356,11 +347,6 @@
         cameraReady: () => session.cameraReady(),
         cameraFail: (problem: CameraProblem) => session.cameraFailed(problem),
         feed(landmarks: NormalizedLandmark[] | null, timestampMs: number) {
-          if (canvas) {
-            canvas.width = 1280;
-            canvas.height = 720;
-            drawPose(canvas, settings.showOutline ? landmarks : null);
-          }
           feedPose(landmarks, timestampMs, 1280, 720);
         },
         startMockVoice() {
@@ -369,6 +355,7 @@
         },
         sent: () => mock?.sentEvents ?? [],
         view: () => ({ ...view }),
+        guide: () => ({ on: guideOn, frame: guideFrame }),
       };
       (window as unknown as Record<string, unknown>).__wiiPtGuided = api;
       cleanupDebug = () => delete (window as unknown as Record<string, unknown>).__wiiPtGuided;
@@ -402,8 +389,6 @@
     </header>
     <main class="column">
       <h1 tabindex="-1" bind:this={headingEl}>Settings</h1>
-      <p class="lede">You don't need to change anything here. It all works as it is.</p>
-
       <ul class="options">
         <li>
           <label class="switch">
@@ -412,8 +397,8 @@
             <span class="words">
               <strong>Talk with the coach</strong>
               <span>
-                Uses your microphone during a session. Your voice goes to the coach service, run by OpenAI, so it can
-                hear and answer you. When this is off the microphone is never used, and you answer with buttons.
+                Uses your microphone. Your voice goes to the coach service, run by OpenAI. When off, the microphone is
+                never used and you answer with buttons.
               </span>
             </span>
           </label>
@@ -424,7 +409,7 @@
             <span class="track" aria-hidden="true"></span>
             <span class="words">
               <strong>Sound</strong>
-              <span>The coach speaks each step and a soft tone marks each raise. The words are always on screen too.</span>
+              <span>The coach's voice and a tone for each raise. The words are always on screen too.</span>
             </span>
           </label>
         </li>
@@ -435,19 +420,9 @@
             <span class="words">
               <strong>Let the coach look when I ask</strong>
               <span>
-                Off unless you turn it on. When it is on and you ask “what can you see?”, one still photo from your
-                camera is sent to answer that question. No photo is sent at any other time, and no video ever is.
+                When on, asking “what can you see?” sends one still photo from your camera to the coach service. No
+                other photo is sent, and never video.
               </span>
-            </span>
-          </label>
-        </li>
-        <li>
-          <label class="switch">
-            <input type="checkbox" role="switch" bind:checked={settings.showOutline} onchange={saveSettings} />
-            <span class="track" aria-hidden="true"></span>
-            <span class="words">
-              <strong>Show my outline on the picture</strong>
-              <span>Draws lines over your arms and body so you can see what the camera is following.</span>
             </span>
           </label>
         </li>
@@ -455,7 +430,7 @@
 
       <fieldset class="choice">
         <legend>Raises in one set</legend>
-        <p>Use the number your therapist gave you. It never changes by itself.</p>
+        <p>Use the number your therapist gave you.</p>
         <div class="segments">
           {#each RAISE_CHOICES as count (count)}
             <label>
@@ -630,8 +605,8 @@
     <section class="stage" aria-label="Your camera picture">
       <div class="frame">
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={video} playsinline muted></video>
-        <canvas bind:this={canvas}></canvas>
+        <video bind:this={video} playsinline muted onresize={matchPicture}></video>
+        <ArmGuide frame={guideFrame} show={guideOn} />
 
         <div class="strip">
           <span class="pill" class:ok={sight.ok && !view.cameraProblem}>

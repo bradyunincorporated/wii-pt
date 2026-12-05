@@ -25,6 +25,8 @@ export interface SessionView extends CaptionView {
   /** Who is saying the caption out loud right now, if anyone. */
   narration: NarratorChannel;
   speaking: boolean;
+  /** The coach's voice is actually coming out of the loudspeaker right now. */
+  coachAudible: boolean;
   voice: "off" | "connecting" | "live";
   /** Plain explanation when the spoken coach is not available. */
   voiceNotice: string | null;
@@ -85,50 +87,63 @@ export interface GuidedSession {
 }
 
 const LINES = {
-  intro: "Hello. Let's do your side arm raises together. Step one. Stand back, so I can see all of you from head to feet.",
+  intro: "Hi. Stand back so I can see all of you.",
   notVisible: "I can't see you yet. Stand in front of the screen, a few steps back.",
-  partlyOut: "Part of you is outside the picture. Take a step back, and leave room to lift your arms.",
-  unclear: "I can't see you clearly. Try a brighter light, or take a step back.",
-  choppy: "The picture is not smooth right now. Stay where you are while it settles.",
-  holdStill: "Good, I can see you. Now stand still, with your arms down by your sides.",
-  lost: "I've lost sight of you. Step back in front of the screen and we'll carry on.",
-  lostLong: "I still can't see you, so let's set up again. Stand back, so I can see all of you.",
-  nudge: "Take your time. When you're ready, lift both arms out to the sides.",
-  paused: "Paused. Say continue, or press Continue, when you're ready.",
-  resumed: "Okay, let's carry on.",
-  feelPrompt: "Take your time. Tell me how that felt, or press one of the buttons.",
-  another: "Would you like to do one more set, or finish for today?",
+  partlyOut: "Take a step back, so there's room to lift your arms.",
+  unclear: "I can't see you clearly. Try more light, or step back.",
+  choppy: "The picture is jumpy. Stay there while it settles.",
+  holdStill: "Good. Now stand still, arms by your sides.",
+  lost: "I've lost you. Step back in front of the screen.",
+  lostLong: "Let's set up again. Stand back so I can see all of you.",
+  nudge: "Whenever you're ready, lift both arms out to the sides.",
+  paused: "Paused. Say continue when you're ready.",
+  resumed: "Okay, carrying on.",
+  feelPrompt: "How did that feel?",
+  another: "One more set, or finish for today?",
   safety:
     "Let's stop there. Sit down and rest. If it does not ease, contact your physical therapist or doctor before you exercise again.",
 } as const;
 
 function raiseLine(target: number, first: boolean): string {
   return first
-    ? `That's it, all set. Step two. Slowly lift both arms out to the sides, then slowly lower them. Let's do ${target}. I'll count.`
-    : `Same again. ${target} more, slow and steady. I'll count.`;
+    ? `That's it. Now slowly lift both arms out to the sides, and slowly lower them. ${target} times. I'll count.`
+    : `Same again, ${target} more.`;
 }
 
 function setDoneLine(target: number): string {
-  return `Well done, that's ${target}. Rest your arms. How did that feel?`;
+  return `That's ${target}. Rest your arms. How did that feel?`;
+}
+
+/** A short remark after a raise the tracker counted. Only the count and what the tracker reported go into it. */
+function countedLine(raises: number, target: number, better: boolean, turn: number): string | null {
+  const left = target - raises;
+  if (better) return "That's it, that one was better.";
+  if (left === 1) return "One more.";
+  if (target >= 6 && left === Math.floor(target / 2)) return `Halfway. ${left} to go.`;
+  if (raises === 1) return "That's one. Nice and slow.";
+  if (left === 2) return "Two more.";
+  return [`That's ${raises}.`, "Nice and steady.", `${left} to go.`][turn % 3] ?? null;
 }
 
 function cameraLine(problem: CameraProblem): string {
-  if (problem === "blocked") return "The camera is blocked, so I can't see you. Press the lock or camera symbol beside the web address and choose Allow. Then press Try again.";
+  if (problem === "blocked") return "The camera is blocked. Press the lock or camera symbol beside the web address, choose Allow, then press Try again.";
   if (problem === "missing") return "I can't find a camera on this device. Plug one in, then press Try again.";
   if (problem === "busy") return "The camera stopped working. Close anything else that is using it, then press Try again.";
   if (problem === "unsupported") return "This browser can't use the camera here. Open the page in an up to date browser.";
-  return "The part that follows your movement did not load. Check the connection, then press Try again.";
+  return "Movement tracking did not load. Check the connection, then press Try again.";
 }
 
 function voiceNoticeFor(kind: VoiceErrorKind | null, dropped: boolean): string {
-  if (kind === "mic-blocked") return "The microphone is blocked, so I can't hear you. Use the buttons to answer.";
-  if (kind === "mic-missing") return "I can't find a microphone, so I can't hear you. Use the buttons to answer.";
-  if (kind === "unsupported") return "This browser can't hold a voice call. Use the buttons to answer.";
-  if (kind === "not-configured") return "The talking coach is not set up on this site. Use the buttons to answer.";
+  if (kind === "mic-blocked") return "The microphone is blocked, so the coach can't talk with you. Read the words here and use the buttons.";
+  if (kind === "mic-missing") return "No microphone found, so the coach can't talk with you. Read the words here and use the buttons.";
+  if (kind === "unsupported") return "This browser can't run the coach's voice. Read the words here and use the buttons.";
+  if (kind === "not-configured") return "The coach's voice is not set up on this site. Read the words here and use the buttons.";
   return dropped
-    ? "The talking coach has dropped out, so I can't hear you now. Use the buttons to answer."
-    : "The talking coach could not connect, so I can't hear you. Use the buttons to answer.";
+    ? "The coach's voice has dropped out. Read the words here and use the buttons."
+    : "The coach's voice could not connect. Read the words here and use the buttons.";
 }
+
+const VOICE_SLOW_NOTICE = "The coach's voice is slow to connect. Read the words here for now.";
 
 const SAFETY_RE = new RegExp(`\\b(${SAFETY_STOP_KEYWORDS.join("|")})\\b`, "gi");
 // "No pain" is not a report of pain, but "not much pain" still is.
@@ -166,10 +181,16 @@ const HINT_SETTLE_MS = 1400;
 const HINT_REPEAT_MS = 14_000;
 const LOST_AFTER_MS = 3000;
 const LOST_RESET_MS = 20_000;
-const NUDGE_AFTER_MS = 25_000;
+const NUDGE_AFTER_MS = 15_000;
 const CUE_GAP_MS = 9000;
+const CUE_REPEAT_MS = 25_000;
+const REMARK_GAP_MS = 6000;
+const VIEW_FIX_AFTER_MS = 4000;
+const VIEW_FIX_REPEAT_MS = 15_000;
 const ANSWER_PROMPT_MS = 25_000;
-const VOICE_WAIT_MS = 9000;
+// Counted from the moment the microphone is allowed; answering the browser's own question is not a delay.
+const VOICE_CONNECT_MS = 10_000;
+const HEARD_FRESH_MS = 1500;
 
 export function createGuidedSession(options: SessionOptions): GuidedSession {
   let view: SessionView = {
@@ -181,6 +202,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     captionSaid: [],
     narration: "captions",
     speaking: false,
+    coachAudible: false,
     voice: "off",
     voiceNotice: null,
     canRetryVoice: false,
@@ -219,6 +241,13 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
   let lastActivityAt = 0;
   let lastNudgeAt = 0;
   let lastCueAt = 0;
+  let lastCueCode = "";
+  let lastRemarkAt = 0;
+  let remarkTurn = 0;
+  let fixPending = false;
+  let viewFixAt = 0;
+  let lastWordsAt = -Infinity;
+  let voiceSlow = false;
   let answerPromptAt = 0;
   let answerPrompted = false;
   let consumed = 0;
@@ -243,6 +272,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     getThinkingContext: thinkingContext,
     onUserTranscript: (_delta, info) => {
       if (!info.trusted) return;
+      lastWordsAt = performance.now();
       captions.userSpoke(true);
       hear(info.utterance);
     },
@@ -262,7 +292,11 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     onUserSpeechChange: (speaking) => {
       if (!speaking) return;
       lastActivityAt = performance.now();
+      // While the coach's own voice is playing, sound at the microphone may only be that voice.
+      if (voiceState?.coachAudible) return;
       captions.userSpoke(false);
+      // The person comes first: a passing remark gives way as soon as they start to talk.
+      narrator.yieldToPerson();
     },
     onChange: onVoiceChange,
   });
@@ -300,10 +334,13 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     voiceState = next;
     const patch: Partial<SessionView> = {
       voice: next.phase === "live" ? "live" : next.phase === "connecting" ? "connecting" : "off",
-      hearing: next.phase === "live" && next.userSpeaking,
+      hearing: hearingNow(next),
+      coachAudible: next.phase === "live" && next.coachAudible && !next.locallyMuted,
       thinking: next.thinking,
     };
+    const joinedLate = next.phase === "live" && previous?.phase !== "live" && active() && view.step !== "starting";
     if (next.phase === "live") {
+      voiceSlow = false;
       patch.voiceNotice = null;
       patch.canRetryVoice = false;
     } else if (next.phase === "idle" && previous && previous.phase === "idle" && next.errorKind && active()) {
@@ -331,6 +368,27 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       const waiters = voiceWaiters;
       voiceWaiters = [];
       for (const resolve of waiters) resolve();
+    }
+    if (joinedLate) coachJoined();
+  }
+
+  // While the coach's own voice is playing, sound at the microphone is not proof that the person is
+  // talking; only words that got past the echo check are.
+  function hearingNow(state: VoiceState): boolean {
+    if (state.phase !== "live") return false;
+    if (state.coachAudible && !state.locallyMuted) return performance.now() - lastWordsAt < HEARD_FRESH_MS;
+    return state.userSpeaking;
+  }
+
+  /** The coach connected after the session had already started. It picks up from now, never from old lines. */
+  function coachJoined() {
+    if (view.paused || view.cameraProblem) return;
+    if (view.awaitingAnswer) {
+      void narrator.say(view.step === "feedback" ? LINES.feelPrompt : LINES.another);
+    } else if (view.step === "framing") {
+      hintSpoken = null;
+    } else if (view.step === "raising") {
+      void narrator.say(`I'm with you now. ${view.targetRaises - view.raises} to go.`, { passing: true });
     }
   }
 
@@ -365,7 +423,12 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
   }
 
   function tick() {
-    if (!active() || view.paused) return;
+    if (!active()) return;
+    if (voiceState) {
+      const hearing = hearingNow(voiceState);
+      if (hearing !== view.hearing) emit({ hearing });
+    }
+    if (view.paused) return;
     const now = performance.now();
     if (view.awaitingAnswer && !answerPrompted && !busyTalking() && now - answerPromptAt > ANSWER_PROMPT_MS) {
       answerPrompted = true;
@@ -394,6 +457,8 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     const settings = options.getSettings();
     cameraOk = false;
     voiceRetries = 0;
+    voiceSlow = false;
+    lastWordsAt = -Infinity;
     voice.silenceOutput(!settings.readAloud);
     repBase = lastRepCount;
     consumed = 0;
@@ -420,21 +485,42 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     captions.script("Getting ready…", false);
     startTicker();
 
+    const cameraSettled = new Promise<void>((resolve) => (cameraOk ? resolve() : cameraWaiters.push(resolve)));
     const voiceSettled = settings.talkWithCoach
       ? Promise.race([
           new Promise<void>((resolve) => {
             voiceWaiters.push(resolve);
             void voice.startCall();
           }),
-          sleep(VOICE_WAIT_MS),
+          voiceTooSlow(mine),
         ])
       : Promise.resolve();
-    await Promise.all([new Promise<void>((resolve) => (cameraOk ? resolve() : cameraWaiters.push(resolve))), voiceSettled]);
+    void cameraSettled.then(() => {
+      if (mine === flow && view.step === "starting" && voiceState?.phase === "connecting") {
+        captions.script("Connecting your coach…", false);
+      }
+    });
+    await Promise.all([cameraSettled, voiceSettled]);
     if (mine !== flow) return;
     if (view.cameraProblem) return;
+    if (voiceState?.phase === "connecting") {
+      // Carry on in words rather than keep the person waiting; the coach joins in when it connects.
+      voiceSlow = true;
+      emit({ voiceNotice: VOICE_SLOW_NOTICE, canRetryVoice: false });
+    }
     options.resetTracker();
     enterStep("framing");
     void narrator.say(LINES.intro);
+  }
+
+  /** Resolves once the call has spent too long connecting, not counting time spent on the microphone question. */
+  async function voiceTooSlow(mine: number) {
+    let waited = 0;
+    while (mine === flow && waited < VOICE_CONNECT_MS) {
+      await sleep(250);
+      if (voiceState?.phase !== "connecting") return;
+      if (!voiceState.micPending) waited += 250;
+    }
   }
 
   function cameraReady() {
@@ -550,11 +636,22 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       if (!busyTalking()) void narrator.say(`There you are. ${view.targetRaises - view.raises} to go.`);
     }
 
+    // The view has gone wrong for a while, though the person is still there: say how to fix it.
+    if (frame.problem !== "none") {
+      const fix = hintFor(frame.problem);
+      if (fix && now - problemSince >= VIEW_FIX_AFTER_MS && now - viewFixAt >= VIEW_FIX_REPEAT_MS && !busyTalking()) {
+        viewFixAt = now;
+        void narrator.say(fix);
+      }
+      return;
+    }
+
     if (frame.moving) lastActivityAt = now;
     if (frame.repClosed) {
       lastActivityAt = now;
       const raises = Math.max(0, frame.repCount - repBase);
-      if (frame.repClosed.counted && raises !== view.raises) {
+      const counted = frame.repClosed.counted && raises !== view.raises;
+      if (counted) {
         emit({ raises });
         options.onRaiseCounted?.();
         if (raises >= view.targetRaises) {
@@ -562,15 +659,30 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
           return;
         }
       }
-      if (frame.cue && now - lastCueAt >= CUE_GAP_MS && !busyTalking()) {
-        lastCueAt = now;
-        void narrator.say(frame.cue.message);
+      if (frame.cue) {
+        // The tracker's own cue, word for word, but not the same one over and over.
+        const repeat = frame.cue.code === lastCueCode && now - lastCueAt < CUE_REPEAT_MS;
+        fixPending = true;
+        if (!repeat && now - lastCueAt >= CUE_GAP_MS && !busyTalking()) {
+          lastCueAt = now;
+          lastRemarkAt = now;
+          lastCueCode = frame.cue.code;
+          void narrator.say(frame.cue.message, { passing: true });
+        }
         return;
       }
+      if (!counted) return;
+      // A counted raise with nothing flagged, straight after one that was: the tracker saw it improve.
+      const better = fixPending;
+      fixPending = false;
       const left = view.targetRaises - raises;
-      if (frame.repClosed.counted && view.targetRaises >= 6 && left === Math.floor(view.targetRaises / 2) && !busyTalking()) {
-        void narrator.say(`Halfway. ${left} more.`);
-      }
+      const due = better || left <= 2 || raises === 1 || now - lastRemarkAt >= REMARK_GAP_MS;
+      if (!due || busyTalking()) return;
+      const line = countedLine(raises, view.targetRaises, better, remarkTurn);
+      if (!line) return;
+      remarkTurn += 1;
+      lastRemarkAt = now;
+      void narrator.say(line, { passing: true });
       return;
     }
     if (now - lastActivityAt >= NUDGE_AFTER_MS && now - lastNudgeAt >= NUDGE_AFTER_MS && !busyTalking()) {
@@ -583,6 +695,10 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     flow += 1;
     repBase = lastRepCount;
     lastCueAt = 0;
+    lastCueCode = "";
+    lastRemarkAt = 0;
+    fixPending = false;
+    viewFixAt = 0;
     enterStep("raising", { raises: 0, readyProgress: 1, feeling: null });
     void narrator.say(raiseLine(view.targetRaises, first && view.set === 1));
   }
@@ -618,7 +734,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       return;
     }
     enterStep("another", { awaitingAnswer: true });
-    const ack = feeling === "good" ? "Glad to hear it." : "Thank you for telling me. Rest as long as you like.";
+    const ack = feeling === "good" ? "Glad to hear it." : "Thanks for telling me. Rest as long as you like.";
     void narrator.say(`${ack} ${LINES.another}`).then(() => {
       answerPromptAt = performance.now();
     });
@@ -655,7 +771,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       reason === "safety"
         ? LINES.safety
         : reason === "finished"
-          ? `All done for today. ${tally} ${kept} Well done.`
+          ? `All done for today. ${tally} ${kept}`
           : totalRaises > 0
             ? `Okay, we'll stop there. ${tally} ${kept}`
             : "Okay, we'll stop there.";
@@ -706,7 +822,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     emit({ paused: false, awaitingAnswer: view.step === "feedback" || view.step === "another" });
     const line =
       view.step === "feedback"
-        ? "Okay. How did that set feel?"
+        ? "Okay. How did that feel?"
         : view.step === "another"
           ? `Okay. ${LINES.another}`
           : view.step === "raising"
@@ -783,7 +899,15 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     stopTicker();
     if (active()) options.stopCamera();
     captions.clear();
-    emit({ step: "home", paused: false, awaitingAnswer: false, cameraProblem: null, voiceNotice: null, heard: "" });
+    emit({
+      step: "home",
+      paused: false,
+      awaitingAnswer: false,
+      speaking: false,
+      cameraProblem: null,
+      voiceNotice: null,
+      heard: "",
+    });
   }
 
   return {
