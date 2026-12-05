@@ -21,7 +21,7 @@ OWN-WORLD: The mockup's night-green world. Ground #020a06 with a green glow from
 
 STORY: The person sees what today is, presses Start once, and is talked through three steps. They believe the app because it says plainly what it can see and hear, and when it cannot.
 
-FIRST VIEWPORT: Wordmark top left, quiet Settings top right. Greeting heading, then the Today card: figure tile, "Side arm raises", one line of what to expect, a wide green Start button and one sentence on camera and microphone. Three numbered plain steps follow. In session: the mirror picture with a status strip and big count, beside (below on phones) a caption panel carrying the step, the coach's words at reading-across-the-room size, the listening state, then Pause, Stop and the amber pain button.
+FIRST VIEWPORT: Wordmark top left, quiet Settings top right. "Side arm raises" as the heading, one line of what to expect, a wide green Start button and a two-row camera and microphone disclosure, beside a line figure whose arms trace the raise. The diary follows under a rule: seven day cells and the session list, stopped sessions included. In session: the mirror picture with a status strip and big count, beside (below on phones) a caption panel carrying the step, the coach's words at reading-across-the-room size, the listening state, then Pause, Stop and the amber pain button.
 
 FORM: seed: none (pinned) "this zip file is the UI mockup ... integrate it into our real app." Signature move: the coach caption as the largest thing on screen, with listening shown as its own state distinct from the calibration bar.
 
