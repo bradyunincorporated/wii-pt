@@ -1,2081 +1,747 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
-  import type { NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
-  import { createTracker, drawPose, setMode, summarize, type PoseSummary, type Tracker } from "./lib/pose";
-  import { captureVideoFrame, createVoiceController, type MockVoiceHandle, type VoiceState } from "./lib/voice";
+  import { onMount, tick } from "svelte";
+  import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
+  import Icon, { type IconName } from "./components/guided/Icon.svelte";
+  import { createPoseCamera } from "./lib/guided/camera";
+  import { drawPose } from "./lib/pose";
+  import { clearDiary, dayStreak, loadDiary, type DiaryEntry, type Feeling } from "./lib/guided/diary";
+  import { fromSideArmRaise } from "./lib/guided/movement";
   import {
-    DEFAULT_COACHING_TUNABLES,
-    DEFAULT_PACE_TARGET,
-    PACE_TARGETS,
-    type PaceTargetId,
-  } from "./lib/coaching-config";
-  import {
-    SquatTracker,
-    describeRejectReason,
-    type LandmarkInput,
-    type RepRecord,
-    type SquatFrameSnapshot,
-  } from "./lib/squat-tracker";
-  import {
-    SideArmRaiseTracker,
-    type SideArmRaiseSnapshot,
-  } from "./lib/side-arm-raise-tracker";
-  import {
-    CoachingPolicyEngine,
-    describeDeliveryBadge,
-    selectComparisonPair,
-    type CueRecord,
-    type SessionMemory,
-  } from "./lib/coaching-policy";
-  import { createKinematicsAnalyzer, type MovementVisualFrame } from "./lib/visuals/kinematics";
-  import {
-    loadVisualPrefs,
-    saveVisualPrefs,
-    type CoachingVisualsPrefs,
-    type DemoTempo,
-    type ExerciseId,
-  } from "./lib/visuals/preferences";
-  import VisualsControls from "./components/VisualsControls.svelte";
-  import TargetOverlay from "./components/TargetOverlay.svelte";
-  import CoachAvatarCard from "./components/CoachAvatarCard.svelte";
-  import MuscleGuideCard from "./components/MuscleGuideCard.svelte";
+    createGuidedSession,
+    type CameraProblem,
+    type SessionSettings,
+    type SessionView,
+  } from "./lib/guided/session";
+  import { SideArmRaiseTracker } from "./lib/side-arm-raise-tracker";
+  import { captureVideoFrame, type MockVoiceHandle } from "./lib/voice";
 
-  type Source = "idle" | "camera" | "image";
-  interface Problem {
-    title: string;
-    detail: string;
+  interface Settings extends SessionSettings {
+    showOutline: boolean;
   }
 
-  const PROBLEMS = {
-    unsupported: {
-      title: "This browser can't open a camera here",
-      detail: "Camera access needs a current browser on a secure (https) page. You can still upload an image.",
-    },
-    blocked: {
-      title: "Camera access is blocked",
-      detail: "Allow the camera for this site in your browser's site settings, then start it again. You can still upload an image.",
-    },
-    missing: {
-      title: "No camera found",
-      detail: "Connect a camera and start again, or upload an image instead.",
-    },
-    busy: {
-      title: "The camera is busy",
-      detail: "Another app may be using it. Close that app, then start the camera again.",
-    },
-    disconnected: {
-      title: "The camera disconnected",
-      detail: "Reconnect it and start the camera again.",
-    },
-    assets: {
-      title: "Pose tracking couldn't load",
-      detail: "The model files didn't download or this device can't run them. Check your connection and try again.",
-    },
-    runtime: {
-      title: "Pose tracking stopped",
-      detail: "Something went wrong while reading frames. Start the camera to try again.",
-    },
-    image: {
-      title: "That image couldn't be opened",
-      detail: "Try a JPEG, PNG or WebP file.",
-    },
-  } satisfies Record<string, Problem>;
+  const SETTINGS_KEY = "wiipt.settings.v1";
+  const RAISE_CHOICES = [5, 8, 10, 12];
+  const DEFAULT_SETTINGS: Settings = {
+    talkWithCoach: true,
+    readAloud: true,
+    allowPhoto: false,
+    raisesPerSet: 8,
+    showOutline: true,
+  };
 
-  const TARGET_OPTIONS: PaceTargetId[] = ["moderate_2s", "steady_3s", "slow_4s"];
+  function loadSettings(): Settings {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<Settings>;
+      return {
+        talkWithCoach: typeof stored.talkWithCoach === "boolean" ? stored.talkWithCoach : DEFAULT_SETTINGS.talkWithCoach,
+        readAloud: typeof stored.readAloud === "boolean" ? stored.readAloud : DEFAULT_SETTINGS.readAloud,
+        // Sending a photo is asked for afresh on each device and is never switched on by default.
+        allowPhoto: stored.allowPhoto === true,
+        raisesPerSet: RAISE_CHOICES.includes(stored.raisesPerSet as number)
+          ? (stored.raisesPerSet as number)
+          : DEFAULT_SETTINGS.raisesPerSet,
+        showOutline: typeof stored.showOutline === "boolean" ? stored.showOutline : DEFAULT_SETTINGS.showOutline,
+      };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
 
-  let source = $state<Source>("idle");
-  let starting = $state(false);
-  let busy = $state<string | null>(null);
-  let problem = $state<Problem | null>(null);
-  let summary = $state<PoseSummary | null>(null);
-  let analyzed = $state(false);
-  let inferenceMs = $state<number | null>(null);
-  let delegate = $state<string | null>(null);
-  let mirrored = $state(true);
+  let settings = $state<Settings>(loadSettings());
+  let screen = $state<"main" | "settings">("main");
+  let diary = $state<DiaryEntry[]>(loadDiary());
+  let confirmingClear = $state(false);
   let ratio = $state(16 / 9);
-  let allowSnapshots = $state(false);
-  let allowVoiceCoaching = $state(false);
-  let voice = $state<VoiceState>({
-    phase: "idle",
-    detail: null,
-    error: null,
-    snapshotStatus: null,
-    standby: false,
-    coachAudible: false,
-    locallyMuted: false,
-    userSpeaking: false,
-  });
+  let video = $state<HTMLVideoElement | null>(null);
+  let canvas = $state<HTMLCanvasElement | null>(null);
+  let voiceAudio = $state<HTMLAudioElement | null>(null);
+  let captionEl = $state<HTMLElement | null>(null);
+  let headingEl = $state<HTMLElement | null>(null);
+  let synthetic = false;
 
-  // Reactive coaching state (mirrored from deterministic local engine).
-  let targetId = $state<PaceTargetId>(DEFAULT_PACE_TARGET);
-  let coachPaused = $state(false);
-  let coachSnapshot = $state<SquatFrameSnapshot | null>(null);
-  let sideArmRaiseSnapshot = $state<SideArmRaiseSnapshot | null>(null);
-  let coachMemory = $state<SessionMemory>({
-    set: 1,
-    targetId: DEFAULT_PACE_TARGET,
-    reps: [],
-    cues: [],
-    decisions: [],
-    closedFaults: [],
-    unlinkedPraiseGiven: false,
-    safetyHold: { active: false, reason: null, triggeredAtS: null },
-    deferredRestNote: null,
-  });
+  const tracker = new SideArmRaiseTracker();
+  let audioContext: AudioContext | null = null;
+  let wakeLock: { release: () => Promise<void> } | null = null;
 
-  // Read-only optional coaching visuals state (isolated from local rep policy & voice engine).
-  let visualPrefs = $state<CoachingVisualsPrefs>(loadVisualPrefs());
-  const kinematicsAnalyzer = createKinematicsAnalyzer();
-  let visualFrame = $state<MovementVisualFrame>(kinematicsAnalyzer.update(null, "mini-squat"));
-
-  function updateVisualPrefs(patch: Partial<CoachingVisualsPrefs>) {
-    const prevExercise = visualPrefs.exercise;
-    visualPrefs = { ...visualPrefs, ...patch };
-    saveVisualPrefs(visualPrefs);
-    if (patch.exercise && patch.exercise !== prevExercise) {
-      sideArmRaiseTracker.reset();
-      sideArmRaiseSnapshot = null;
-    }
-    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
-      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise);
-    }
-  }
-
-  function refreshVisualFrame(timestampMs?: number) {
-    if (visualPrefs.spatialTargets || visualPrefs.muscleGuide) {
-      visualFrame = kinematicsAnalyzer.update(landmarks, visualPrefs.exercise, timestampMs);
-    }
-  }
-
-  let video: HTMLVideoElement;
-  let image: HTMLImageElement;
-  let canvas: HTMLCanvasElement;
-  let fileInput: HTMLInputElement;
-  let voiceAudio: HTMLAudioElement;
-
-  const squatTracker = new SquatTracker(DEFAULT_COACHING_TUNABLES);
-  const sideArmRaiseTracker = new SideArmRaiseTracker();
-
-  function cloneMemory(mem: SessionMemory): SessionMemory {
-    return {
-      set: mem.set,
-      targetId: mem.targetId,
-      reps: mem.reps.map((r) => ({ ...r })),
-      cues: mem.cues.map((c) => ({ ...c, evidenceReps: [...c.evidenceReps] })),
-      decisions: mem.decisions.map((d) => ({ ...d })),
-      closedFaults: [...mem.closedFaults],
-      unlinkedPraiseGiven: mem.unlinkedPraiseGiven,
-      safetyHold: { ...mem.safetyHold },
-      deferredRestNote: mem.deferredRestNote,
-    };
-  }
-
-  function syncCoachState() {
-    coachMemory = cloneMemory(policyEngine.getMemory());
-  }
-
-  function buildSpokenCoachingSummary(): string | null {
-    const valid = coachMemory.reps.filter((r) => r.verdict === "valid");
-    if (valid.length === 0) return "No completed mini-squat reps recorded in this set yet.";
-    const last = valid[valid.length - 1]!;
-    const tgt = PACE_TARGETS[coachMemory.targetId];
-    return `Set ${coachMemory.set}: ${valid.length} valid mini-squat reps. Latest rep #${last.validIndex}: lower ${last.descentS.toFixed(2)}s, bottom pause ${last.bottomDwellS.toFixed(2)}s, rise ${last.ascentS.toFixed(2)}s (practice target ${tgt.controlledMinS.toFixed(1)}s+ lower).`;
-  }
-
-  const voiceController = createVoiceController({
+  const session = createGuidedSession({
+    getSettings: () => settings,
     onChange: (next) => {
-      voice = next;
-      syncCoachState();
+      const previous = view;
+      view = next;
+      if (previous.step !== next.step) onStepChange(previous.step, next.step);
     },
-    captureFrame: () => (source === "camera" ? captureVideoFrame(video) : null),
-    isSnapshotsAllowed: () => allowSnapshots,
-    isCoachingAllowed: () => allowVoiceCoaching,
-    getCoachingSummary: buildSpokenCoachingSummary,
-    onUserSpeechChange: (speaking, ts) => {
-      policyEngine.onUserSpeechState(speaking, ts);
-      syncCoachState();
+    captureFrame: () => captureVideoFrame(video),
+    resetTracker: () => tracker.reset(),
+    stopCamera: () => {
+      camera.stop();
+      releaseWakeLock();
     },
-    onCoachAudioStart: (ts) => {
-      policyEngine.onCoachAudioStarted(ts);
-      syncCoachState();
+    onRaiseCounted: chime,
+  });
+  let view = $state<SessionView>(session.getView());
+
+  const camera = createPoseCamera({
+    getVideo: () => video,
+    getCanvas: () => canvas,
+    shouldDrawOutline: () => settings.showOutline,
+    onReady: () => {
+      if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+      session.cameraReady();
     },
-    onCoachAudioEnd: (ts) => {
-      policyEngine.onCoachAudioFinished(ts);
-      syncCoachState();
-    },
-    onCommentaryAppended: (cueId) => {
-      policyEngine.onCommentaryAppendedAck(cueId);
-      syncCoachState();
-    },
-    onSafetyPhrase: (keyword, ts) => {
-      squatTracker.cancelCandidate();
-      policyEngine.triggerSafetyHold(`Spoken stop trigger ("${keyword}")`, ts);
-      syncCoachState();
-    },
-    onHangup: (ts) => {
-      policyEngine.onVoiceHangup(ts);
-      syncCoachState();
-    },
+    onFail: (problem) => session.cameraFailed(problem),
+    onPose: feedPose,
   });
 
-  const policyEngine = new CoachingPolicyEngine(
-    {
-      canSendVoiceCue: () => voice.phase === "live" && allowVoiceCoaching,
-      isVoiceStandby: () => voice.standby,
-      sendCommentaryCue: (cueId, spokenText) => voiceController.sendProactiveCommentary(cueId, spokenText),
-      sendQuietRepNote: (note) => {
-        voiceController.sendQuietThinking(note);
-      },
-      cutVoicePlayback: () => {
-        voiceController.cutCoachPlayback();
-      },
-    },
-    DEFAULT_COACHING_TUNABLES,
-    DEFAULT_PACE_TARGET,
-  );
-
-  function toggleCall() {
-    if (voice.phase === "idle") {
-      void voiceController.startCall();
-    } else {
-      voiceController.endCall();
-    }
-  }
-
-  function handleVoiceCoachingToggle() {
-    voiceController.notifyCoachingOptIn(allowVoiceCoaching);
-    if (!allowVoiceCoaching) {
-      policyEngine.onVoiceOptOut(performance.now());
-      syncCoachState();
-    }
-  }
-
-  function selectTarget(id: PaceTargetId) {
-    targetId = id;
-    policyEngine.setTarget(id);
-    syncCoachState();
-  }
-
-  function toggleCoachPause() {
-    coachPaused = !coachPaused;
-    if (coachPaused) {
-      squatTracker.cancelCandidate();
-    }
-    policyEngine.setPaused(coachPaused, lastPoseTimestampMs || performance.now());
-    syncCoachState();
-  }
-
-  function recalibrateCoach() {
-    squatTracker.resetCalibration();
-    coachSnapshot = null;
-    syncCoachState();
-  }
-
-  function resetCoachSet() {
-    squatTracker.resetAll();
-    policyEngine.startNewSet();
-    coachSnapshot = null;
-    syncCoachState();
-  }
-
-  function triggerSafetyStop() {
-    squatTracker.cancelCandidate();
-    policyEngine.triggerSafetyHold("Stopped by user", lastPoseTimestampMs || performance.now());
-    syncCoachState();
-  }
-
-  function resumeFromSafetyHold() {
-    policyEngine.clearSafetyHold();
-    coachPaused = false;
-    policyEngine.setPaused(false, lastPoseTimestampMs || performance.now());
-    squatTracker.resetCalibration();
-    coachSnapshot = null;
-    syncCoachState();
-  }
-
-  let stream: MediaStream | null = null;
-  let imageUrl: string | null = null;
-  let trackerPromise: Promise<Tracker> | null = null;
-  let landmarks: NormalizedLandmark[] | null = null;
-  // Bumped whenever the current source ends, so async work started for an older one can tell it is stale.
-  let session = 0;
-  let lastStamp = 0;
-  let lastPoseTimestampMs = 0;
-  let lastCoachingPublishMs = 0;
-
-  const percent = (value: number) => `${Math.round(value * 100)}%`;
-  const cameraOn = $derived(source === "camera" || starting);
-  const activeTarget = $derived(PACE_TARGETS[targetId]);
-  const validReps = $derived(coachMemory.reps.filter((r) => r.verdict === "valid"));
-  const recentReps = $derived(coachMemory.reps.slice(-5));
-  const comparison = $derived(selectComparisonPair(coachMemory));
-  const voiceModeLabel = $derived(
-    voice.phase === "live" && allowVoiceCoaching
-      ? voice.locallyMuted
-        ? "Voice muted locally"
-        : voice.standby
-          ? "Voice standby · captions active"
-          : voice.coachAudible
-            ? "Voice audible"
-            : "Voice + captions"
-      : "Captions only · on device",
-  );
-
-  // Latest visible cue (either waiting/sent/audible/confirmed/caption_only, or recently cut/dropped).
-  const latestCue = $derived.by<CueRecord | null>(() => {
-    for (let i = coachMemory.cues.length - 1; i >= 0; i -= 1) {
-      const c = coachMemory.cues[i]!;
-      if (c.captionShownAtS !== null || c.delivery === "dropped" || c.delivery === "waiting_stillness") {
-        return c;
-      }
-    }
-    return null;
-  });
-
-  const stageCue = $derived.by<CueRecord | null>(() => {
-    for (let i = coachMemory.cues.length - 1; i >= 0; i -= 1) {
-      const c = coachMemory.cues[i]!;
-      if (c.captionShownAtS !== null && c.delivery !== "dropped") {
-        return c;
-      }
-    }
-    return null;
-  });
-
-  const coachHeadlineState = $derived.by<string>(() => {
-    if (source === "image") return "Needs camera";
-    if (source !== "camera") return "Standby";
-    if (coachMemory.safetyHold.active) return "Safety hold";
-    if (coachPaused) return "Paused";
-    if (!coachSnapshot || !coachSnapshot.calibrated) {
-      return coachSnapshot?.phase === "calibrating" ? "Calibrating" : "Framing";
-    }
-    if (coachSnapshot.phase === "descending") return "Lowering";
-    if (coachSnapshot.phase === "bottom") return "Bottom";
-    if (coachSnapshot.phase === "ascending") return "Rising";
-    return validReps.length > 0 ? `Ready · ${validReps.length} reps` : "Ready";
-  });
-
-  function paceStatus(rep: RepRecord): { label: string; tone: "steady" | "warn" | "neutral" } {
-    if (rep.descentS < activeTarget.fastMaxS) {
-      return { label: "Faster than target", tone: "warn" };
-    }
-    if (rep.descentS >= activeTarget.controlledMinS) {
-      return { label: "Target met", tone: "steady" };
-    }
-    return { label: "In gap", tone: "neutral" };
-  }
-
-  function paceBarPercent(descentS: number): number {
-    const scaleMax = Math.max(3.6, activeTarget.controlledMinS * 1.45);
-    return Math.min(100, Math.max(6, Math.round((descentS / scaleMax) * 100)));
-  }
-
-  function formatSigned(val: number | null, unit = "", digits = 2): string {
-    if (val === null) return "Abstained";
-    const prefix = val > 0 ? "+" : "";
-    return `${prefix}${val.toFixed(digits)}${unit}`;
-  }
-
-  function getTracker(): Promise<Tracker> {
-    trackerPromise ??= createTracker().catch((error) => {
-      trackerPromise = null;
-      throw error;
+  function feedPose(landmarks: NormalizedLandmark[] | null, timestampMs: number, width: number, height: number) {
+    const snapshot = tracker.processFrame({
+      landmarks,
+      timestampMs,
+      frameWidth: width,
+      frameHeight: height,
+      displayMirrored: true,
     });
-    return trackerPromise;
+    session.onFrame(fromSideArmRaise(snapshot), timestampMs);
   }
 
-  function discardTracker() {
-    const pending = trackerPromise;
-    trackerPromise = null;
-    pending?.then((tracker) => tracker.landmarker.close()).catch(() => {});
-  }
-
-  function stopTracks(media: MediaStream | null) {
-    for (const track of media?.getTracks() ?? []) {
-      track.onended = null;
-      track.stop();
-    }
-  }
-
-  // Ends whatever is on stage and releases the camera. Every stop, error and teardown path goes through here.
-  function reset() {
-    session += 1;
-    stopTracks(stream);
-    stream = null;
-    if (video) {
-      video.pause();
-      video.srcObject = null;
-    }
-    if (imageUrl) {
-      URL.revokeObjectURL(imageUrl);
-      imageUrl = null;
-      image?.removeAttribute("src");
-    }
-    landmarks = null;
-    kinematicsAnalyzer.reset();
-    visualFrame = kinematicsAnalyzer.update(null, visualPrefs.exercise);
-    if (canvas) drawPose(canvas, null);
-    squatTracker.cancelCandidate();
-    squatTracker.resetCalibration();
-    if (!coachPaused) {
-      policyEngine.setPaused(true, lastPoseTimestampMs || performance.now());
-      policyEngine.setPaused(false, lastPoseTimestampMs || performance.now());
-    }
-    coachSnapshot = null;
-    syncCoachState();
-    source = "idle";
-    ratio = 16 / 9;
-    starting = false;
-    busy = null;
-    summary = null;
-    analyzed = false;
-    inferenceMs = null;
-  }
-
-  function fail(reason: Problem) {
-    reset();
-    problem = reason;
-  }
-
-  function cameraProblem(error: unknown): Problem {
-    const name = error instanceof DOMException ? error.name : "";
-    if (name === "NotAllowedError" || name === "SecurityError") return PROBLEMS.blocked;
-    if (name === "NotFoundError" || name === "OverconstrainedError") return PROBLEMS.missing;
-    return PROBLEMS.busy;
-  }
-
-  function show(result: PoseLandmarkerResult, milliseconds: number) {
-    landmarks = result.landmarks[0] ?? null;
-    drawPose(canvas, landmarks);
-    refreshVisualFrame();
-    summary = landmarks ? summarize(landmarks, result.worldLandmarks[0]?.length ?? 0) : null;
-    inferenceMs = milliseconds;
-    analyzed = true;
-  }
-
-  function feedCoachingPose(found: readonly LandmarkInput[] | null, frameTimestampMs: number, forceSync = false) {
-    lastPoseTimestampMs = frameTimestampMs;
-    if (coachPaused || coachMemory.safetyHold.active) {
-      return;
-    }
-    if (visualPrefs.exercise === "side-arm-raise") {
-      const frameWidth = video?.videoWidth || canvas?.width || 1280;
-      const frameHeight = video?.videoHeight || canvas?.height || 720;
-      const sarSnap = sideArmRaiseTracker.processFrame({
-        landmarks: found,
-        timestampMs: frameTimestampMs,
-        frameWidth,
-        frameHeight,
-        displayMirrored: mirrored,
-      });
-      if (
-        forceSync ||
-        sarSnap.closedRep !== null ||
-        sideArmRaiseSnapshot === null ||
-        sarSnap.phase !== sideArmRaiseSnapshot.phase ||
-        frameTimestampMs - lastCoachingPublishMs >= 160
-      ) {
-        sideArmRaiseSnapshot = sarSnap;
-        lastCoachingPublishMs = frameTimestampMs;
-      }
-      return;
-    }
-    const prevCueCount = policyEngine.getMemory().cues.length;
-    const snap = squatTracker.processFrame(found, frameTimestampMs);
-    policyEngine.stepFrame(snap);
-
-    const cueChanged = policyEngine.getMemory().cues.length !== prevCueCount;
-    if (
-      forceSync ||
-      snap.closedRep !== null ||
-      snap.repStartedThisFrame ||
-      cueChanged ||
-      coachSnapshot === null ||
-      snap.phase !== coachSnapshot.phase ||
-      frameTimestampMs - lastCoachingPublishMs >= 160
-    ) {
-      coachSnapshot = snap;
-      lastCoachingPublishMs = frameTimestampMs;
-      syncCoachState();
-    }
-  }
-
-  async function startCamera() {
-    reset();
-    problem = null;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      problem = PROBLEMS.unsupported;
-      return;
-    }
-    const mine = session;
-    starting = true;
-    busy = "Starting camera…";
-
-    const [camera, loaded] = await Promise.allSettled([
-      navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
-      }),
-      getTracker(),
-    ]);
-    const granted = camera.status === "fulfilled" ? camera.value : null;
-    if (mine !== session) {
-      stopTracks(granted);
-      return;
-    }
-    if (camera.status === "rejected" || loaded.status === "rejected") {
-      stopTracks(granted);
-      fail(camera.status === "rejected" ? cameraProblem(camera.reason) : PROBLEMS.assets);
-      return;
-    }
-
-    const tracker = loaded.value;
-    stream = granted;
-    for (const track of granted!.getVideoTracks()) {
-      track.onended = () => fail(PROBLEMS.disconnected);
-    }
+  function chime() {
     try {
-      video.srcObject = granted;
-      await video.play();
-      await setMode(tracker, "VIDEO");
+      const context = audioContext;
+      if (!context || !settings.readAloud) return;
+      const now = context.currentTime;
+      const tone = context.createOscillator();
+      const gain = context.createGain();
+      tone.type = "sine";
+      tone.frequency.setValueAtTime(660, now);
+      tone.frequency.setValueAtTime(880, now + 0.09);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+      tone.connect(gain).connect(context.destination);
+      tone.start(now);
+      tone.stop(now + 0.34);
     } catch {
-      if (mine === session) fail(PROBLEMS.runtime);
-      return;
+      // The count on screen still changes.
     }
-    if (mine !== session) return;
-
-    squatTracker.resetAll();
-    sideArmRaiseTracker.reset();
-    sideArmRaiseSnapshot = null;
-    policyEngine.resetSession();
-    policyEngine.setTarget(targetId);
-    policyEngine.setPaused(coachPaused, performance.now());
-    coachSnapshot = null;
-    syncCoachState();
-
-    ratio = video.videoWidth / video.videoHeight || ratio;
-    delegate = tracker.delegate;
-    mirrored = true;
-    source = "camera";
-    starting = false;
-    busy = null;
-    trackPose(tracker, mine);
   }
 
-  function trackPose(tracker: Tracker, mine: number) {
-    const perVideoFrame = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
-    let lastTime = -1;
-    let published = 0;
-    let spent = 0;
-    let frames = 0;
-    let mediaAnchorOffsetMs: number | null = null;
-    let lastMediaMs = -1;
-
-    const next = () => {
-      if (perVideoFrame) {
-        video.requestVideoFrameCallback((now, metadata) => step(now, metadata.mediaTime * 1000));
-      } else {
-        requestAnimationFrame((now) => step(now, video.currentTime * 1000));
-      }
-    };
-
-    function step(now: number, rawMediaMs: number) {
-      if (mine !== session) return;
-      if (video.readyState >= 2 && video.currentTime !== lastTime) {
-        lastTime = video.currentTime;
-        // MediaPipe requires strictly increasing timestamps for the life of the landmarker.
-        lastStamp = Math.max(performance.now(), lastStamp + 1);
-        let result: PoseLandmarkerResult;
-        try {
-          const began = performance.now();
-          result = tracker.landmarker.detectForVideo(video, lastStamp);
-          spent += performance.now() - began;
-          frames += 1;
-        } catch {
-          discardTracker();
-          fail(PROBLEMS.runtime);
-          return;
-        }
-
-        // Anchor to video frame media timestamp when advancing monotonically, so tab stalls surface as gaps.
-        let frameTimestampMs: number;
-        if (Number.isFinite(rawMediaMs) && rawMediaMs > lastMediaMs) {
-          if (mediaAnchorOffsetMs === null) {
-            mediaAnchorOffsetMs = now - rawMediaMs;
-          }
-          lastMediaMs = rawMediaMs;
-          frameTimestampMs = mediaAnchorOffsetMs + rawMediaMs;
-        } else {
-          frameTimestampMs = Math.max(now, lastPoseTimestampMs + 1);
-        }
-
-        const found = result.landmarks[0] ?? null;
-        const after = performance.now();
-        // The overlay follows every frame; the readout settles to four updates a second so it stays legible.
-        if (!analyzed || (found === null) !== (summary === null) || after - published >= 250) {
-          show(result, spent / frames);
-          published = after;
-          spent = 0;
-          frames = 0;
-        } else {
-          landmarks = found;
-          drawPose(canvas, found);
-          refreshVisualFrame();
-        }
-
-        feedCoachingPose(found, frameTimestampMs);
-      }
-      next();
-    }
-    next();
-  }
-
-  async function chooseImage() {
-    const file = fileInput.files?.[0];
-    fileInput.value = "";
-    if (!file) return;
-
-    reset();
-    problem = null;
-    const mine = session;
-    busy = "Reading image…";
-    const url = URL.createObjectURL(file);
+  async function holdWakeLock() {
     try {
-      image.src = url;
-      await image.decode();
+      const api = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<typeof wakeLock> } })
+        .wakeLock;
+      wakeLock = (await api?.request("screen")) ?? null;
     } catch {
-      URL.revokeObjectURL(url);
-      if (mine === session) {
-        image.removeAttribute("src");
-        fail(PROBLEMS.image);
-      }
-      return;
+      wakeLock = null;
     }
-    if (mine !== session) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    imageUrl = url;
-    ratio = image.naturalWidth / image.naturalHeight || ratio;
-    mirrored = false;
-    source = "image";
-    busy = "Finding pose…";
-
-    let tracker: Tracker;
-    try {
-      tracker = await getTracker();
-      await setMode(tracker, "IMAGE");
-    } catch {
-      if (mine === session) fail(PROBLEMS.assets);
-      return;
-    }
-    if (mine !== session) return;
-
-    try {
-      const began = performance.now();
-      const result = tracker.landmarker.detect(image);
-      show(result, performance.now() - began);
-    } catch {
-      discardTracker();
-      fail(PROBLEMS.runtime);
-      return;
-    }
-    delegate = tracker.delegate;
-    busy = null;
   }
 
-  function teardown() {
-    squatTracker.cancelCandidate();
-    policyEngine.resetSession();
-    voiceController.endCall();
-    reset();
-    discardTracker();
+  function releaseWakeLock() {
+    void wakeLock?.release().catch(() => {});
+    wakeLock = null;
   }
 
-  onMount(() => {
-    voiceController.attachAudio(voiceAudio);
-    // Keeps the canvas bitmap matched to its on-screen box, so landmarks stay registered to the media.
+  // Start is the one press that turns the camera and microphone on; nothing asks for them before it.
+  async function start() {
+    try {
+      const Ctx =
+        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      audioContext ??= Ctx ? new Ctx() : null;
+      void audioContext?.resume();
+    } catch {
+      audioContext = null;
+    }
+    session.begin();
+    void holdWakeLock();
+    await tick();
+    session.attachAudio(voiceAudio);
+    if (!synthetic) void camera.start();
+  }
+
+  function retryCamera() {
+    if (!synthetic) void camera.start();
+  }
+
+  function goHome() {
+    session.goHome();
+    diary = loadDiary();
+  }
+
+  function onStepChange(from: SessionView["step"], to: SessionView["step"]) {
+    if (to === "done") diary = loadDiary();
+    if (from === "home" || to === "home" || to === "done") {
+      void tick().then(() => (to === "home" ? headingEl : captionEl)?.focus());
+    }
+  }
+
+  function saveSettings() {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // The choice still applies until the page is closed.
+    }
+    session.settingsChanged();
+  }
+
+  function openSettings(open: boolean) {
+    screen = open ? "settings" : "main";
+    confirmingClear = false;
+    void tick().then(() => headingEl?.focus());
+  }
+
+  function clearMyDiary() {
+    clearDiary();
+    diary = [];
+    confirmingClear = false;
+  }
+
+  const inSession = $derived(view.step !== "home" && view.step !== "done");
+  const live = $derived(view.voice === "live");
+  const stepNumber = $derived(view.step === "raising" ? 2 : view.step === "feedback" || view.step === "another" ? 3 : 1);
+  const STEPS = ["Get in view", "Lift your arms", "How it felt"];
+
+  const greeting = (() => {
+    const hour = new Date().getHours();
+    return hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+  })();
+  const today = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
+  const streak = $derived(dayStreak(diary));
+  const week = $derived.by(() => {
+    const done = new Set(diary.map((entry) => new Date(entry.at).toDateString()));
+    return Array.from({ length: 7 }, (_, index) => {
+      const day = new Date();
+      day.setDate(day.getDate() - (6 - index));
+      return {
+        label: new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(day),
+        done: done.has(day.toDateString()),
+        today: index === 6,
+      };
+    });
+  });
+
+  function entryDate(entry: DiaryEntry): string {
+    return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(new Date(entry.at));
+  }
+
+  function entryTime(entry: DiaryEntry): string {
+    return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(entry.at));
+  }
+
+  const FEELING_WORDS: Record<Feeling, string> = { good: "Felt good", hard: "Felt hard", hurt: "It hurt" };
+
+  function entrySummary(entry: DiaryEntry): string {
+    const raises = `${entry.raises} ${entry.raises === 1 ? "raise" : "raises"}`;
+    const sets = entry.sets > 1 ? ` in ${entry.sets} sets` : "";
+    return `${raises}${sets}`;
+  }
+
+  const asking = $derived(view.awaitingAnswer && !view.paused);
+  const sendsPhoto = $derived(settings.talkWithCoach && settings.allowPhoto);
+
+  // The caption animates in for a new line, not for each word the coach adds to its own answer.
+  let previousCaption = "";
+  let captionSeq = 0;
+  const captionKey = $derived.by(() => {
+    const caption = view.caption;
+    if (!previousCaption || !caption.startsWith(previousCaption)) captionSeq += 1;
+    previousCaption = caption;
+    return captionSeq;
+  });
+
+  function afterPress() {
+    // The pressed button may be gone; keep keyboard focus on the words that follow.
+    void tick().then(() => {
+      if (!document.activeElement || document.activeElement === document.body) captionEl?.focus();
+    });
+  }
+
+  const doneTitle = $derived(view.ended === "safety" ? "We've stopped." : view.ended === "finished" ? "All done for today." : "Session stopped.");
+  // The closing line often opens with the same words as the heading.
+  const doneLede = $derived(view.caption.startsWith(doneTitle) ? view.caption.slice(doneTitle.length).trim() : view.caption);
+
+  const sight = $derived.by((): { ok: boolean; text: string } => {
+    if (view.step === "starting") return { ok: false, text: "Starting the camera" };
+    if (view.problem === "not-visible") return { ok: false, text: "I can't see you" };
+    if (view.problem === "partly-out") return { ok: false, text: "Step back a little" };
+    if (view.problem === "unclear") return { ok: false, text: "Hard to see you" };
+    if (view.problem === "choppy") return { ok: false, text: "Picture is not smooth" };
+    return { ok: true, text: "I can see you" };
+  });
+
+  const status = $derived.by((): { icon: IconName; text: string; tone: "plain" | "listen" | "warn" } => {
+    if (view.cameraProblem) return { icon: "eye-off", text: "Waiting for the camera", tone: "warn" };
+    if (view.paused) {
+      return live
+        ? { icon: "mic", text: "Paused. I'm still listening for “continue”.", tone: "plain" }
+        : { icon: "pause", text: "Paused.", tone: "plain" };
+    }
+    if (view.thinking?.state === "working") return { icon: "dots", text: "Thinking about your question", tone: "plain" };
+    if (view.hearing) return { icon: "mic", text: "I hear you", tone: "listen" };
+    if (view.speaking) {
+      if (view.narration === "coach") return { icon: "speaker", text: "Coach is speaking", tone: "plain" };
+      if (view.narration === "device") return { icon: "speaker", text: "Reading aloud", tone: "plain" };
+      return {
+        icon: "captions",
+        text: settings.readAloud ? "No sound on this device. Read the words above." : "Sound is off. Read the words above.",
+        tone: "plain",
+      };
+    }
+    if (view.awaitingAnswer) {
+      return live
+        ? { icon: "mic", text: "Listening. Say it, or press a button.", tone: "listen" }
+        : { icon: "check", text: "Press a button to answer.", tone: "plain" };
+    }
+    if (view.voice === "connecting") return { icon: "dots", text: "Connecting the talking coach", tone: "plain" };
+    if (live) return { icon: "mic", text: "You can talk to me at any time.", tone: "plain" };
+    return { icon: "captions", text: "", tone: "plain" };
+  });
+
+  const cameraTitle: Record<CameraProblem, string> = {
+    blocked: "The camera is blocked",
+    missing: "No camera found",
+    busy: "The camera stopped",
+    unsupported: "This browser can't use the camera",
+    tracking: "Movement tracking did not load",
+  };
+
+  // Keeps the outline canvas matched to its on-screen box so the lines stay on the person.
+  $effect(() => {
+    const target = canvas;
+    if (!target) return;
     const observer = new ResizeObserver(() => {
       const density = window.devicePixelRatio || 1;
-      const width = Math.round(canvas.clientWidth * density);
-      const height = Math.round(canvas.clientHeight * density);
-      if (canvas.width === width && canvas.height === height) return;
-      canvas.width = width;
-      canvas.height = height;
-      drawPose(canvas, landmarks);
+      const width = Math.round(target.clientWidth * density);
+      const height = Math.round(target.clientHeight * density);
+      if (target.width !== width || target.height !== height) {
+        target.width = width;
+        target.height = height;
+      }
     });
-    observer.observe(canvas);
-    window.addEventListener("pagehide", teardown);
+    observer.observe(target);
+    return () => observer.disconnect();
+  });
 
-    // Zero-cost local synthetic verification hook, active only when ?debug=1 is present.
+  onMount(() => {
+    const leave = () => {
+      camera.stop();
+      session.dispose();
+    };
+    const visible = () => {
+      if (document.visibilityState === "visible" && inSession && !wakeLock) void holdWakeLock();
+    };
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", visible);
+
+    // Local verification hook, active only with ?debug=1: no camera, microphone or network is used through it.
     let cleanupDebug: (() => void) | null = null;
     if (new URLSearchParams(window.location.search).get("debug") === "1") {
-      let activeMock: MockVoiceHandle | null = null;
-      const debugApi = {
-        startSyntheticCamera() {
-          reset();
-          problem = null;
-          squatTracker.resetAll();
-          policyEngine.resetSession();
-          policyEngine.setTarget(targetId);
-          policyEngine.setPaused(coachPaused, 0);
-          delegate = "CPU";
-          inferenceMs = 4.2;
-          mirrored = true;
-          source = "camera";
-          analyzed = true;
-          syncCoachState();
+      let mock: MockVoiceHandle | null = null;
+      const api = {
+        useSyntheticCamera(on = true) {
+          synthetic = on;
         },
-        feedPoseFrame(frameLandmarks: NormalizedLandmark[] | null, timestampMs: number) {
-          landmarks = frameLandmarks;
-          drawPose(canvas, frameLandmarks);
-          refreshVisualFrame(timestampMs);
-          summary = frameLandmarks ? summarize(frameLandmarks, 33) : null;
-          analyzed = true;
-          feedCoachingPose(frameLandmarks, timestampMs, true);
+        cameraReady: () => session.cameraReady(),
+        cameraFail: (problem: CameraProblem) => session.cameraFailed(problem),
+        feed(landmarks: NormalizedLandmark[] | null, timestampMs: number) {
+          if (canvas) {
+            canvas.width = 1280;
+            canvas.height = 720;
+            drawPose(canvas, settings.showOutline ? landmarks : null);
+          }
+          feedPose(landmarks, timestampMs, 1280, 720);
         },
         startMockVoice() {
-          activeMock = voiceController.startMockCall();
-          return activeMock;
+          mock = session.startMockVoice();
+          return mock;
         },
-        setVoiceCoaching(allowed: boolean) {
-          allowVoiceCoaching = allowed;
-          handleVoiceCoachingToggle();
-        },
-        setAllowSnapshots(allowed: boolean) {
-          allowSnapshots = allowed;
-          voiceController.notifySnapshotOptIn(allowed);
-        },
-        setTarget(id: PaceTargetId) {
-          selectTarget(id);
-        },
-        pauseCoach(paused: boolean) {
-          if (coachPaused !== paused) toggleCoachPause();
-        },
-        stopCamera() {
-          reset();
-        },
-        endCall() {
-          voiceController.endCall();
-        },
-        getState() {
-          return {
-            source,
-            coachPaused,
-            allowVoiceCoaching,
-            allowSnapshots,
-            voiceModeLabel,
-            coachHeadlineState,
-            snapshot: coachSnapshot,
-            sideArmRaiseSnapshot,
-            memory: cloneMemory(policyEngine.getMemory()),
-            voice: { ...voice },
-            audioMuted: voiceAudio?.muted ?? false,
-            sentVoiceEvents: activeMock?.sentEvents ?? [],
-          };
-        },
+        sent: () => mock?.sentEvents ?? [],
+        view: () => ({ ...view }),
       };
-      (window as unknown as Record<string, unknown>).__wiiPtCoachDebug = debugApi;
-      cleanupDebug = () => {
-        delete (window as unknown as Record<string, unknown>).__wiiPtCoachDebug;
-      };
+      (window as unknown as Record<string, unknown>).__wiiPtGuided = api;
+      cleanupDebug = () => delete (window as unknown as Record<string, unknown>).__wiiPtGuided;
     }
 
     return () => {
       cleanupDebug?.();
-      observer.disconnect();
-      window.removeEventListener("pagehide", teardown);
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", visible);
+      leave();
+      releaseWakeLock();
     };
   });
-
-  onDestroy(teardown);
 </script>
 
-<div class="page">
-  <header class="masthead">
-    <span class="wordmark">wii-pt</span>
-    <span class="masthead-note">Standing movement practice · local pose</span>
-  </header>
+<svelte:head>
+  <title>{inSession ? "Session in progress · wiipt" : "wiipt"}</title>
+</svelte:head>
 
-  <main class="demo">
-    <section class="view" aria-label="Preview">
-      <p class="strip">
-        <span class="mark" class:on={source !== "idle" && !busy} aria-hidden="true"></span>
-        <span class="state">{busy ? "Working" : source === "camera" ? "Live" : source === "image" ? "Image" : "Standby"}</span>
-        <span class="rule" aria-hidden="true"></span>
-        {#if busy}
-          <span>{busy}</span>
-        {:else if source !== "idle" && analyzed && inferenceMs !== null}
-          <span>{summary ? `${summary.keypoints} keypoints` : "No pose"}</span>
-          <span>{inferenceMs.toFixed(1)} ms</span>
-          <span>{delegate}</span>
-        {:else}
-          <span>On device</span>
-        {/if}
-      </p>
+<!-- svelte-ignore a11y_media_has_caption -->
+<audio bind:this={voiceAudio} autoplay></audio>
 
-      <div class="stage-row" class:with-coach={visualPrefs.coachAvatar}>
-        <div class="stage" style:--ratio={ratio}>
-          <div class="frame" class:mirrored>
-            <video
-              bind:this={video}
-              hidden={source !== "camera"}
-              playsinline
-              muted
-              onresize={() => {
-                if (video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
-              }}
-            ></video>
-            <img bind:this={image} hidden={source !== "image"} alt="Your uploaded file" />
-            <canvas bind:this={canvas} aria-hidden="true"></canvas>
-          </div>
+{#if view.step === "home" && screen === "settings"}
+  <div class="page">
+    <header class="top">
+      <span class="wordmark" aria-label="wiipt">wii<b>pt</b></span>
+      <button class="btn quiet" onclick={() => openSettings(false)}>
+        <Icon name="back" />
+        Back
+      </button>
+    </header>
+    <main class="column">
+      <h1 tabindex="-1" bind:this={headingEl}>Settings</h1>
+      <p class="lede">You don't need to change anything here. It all works as it is.</p>
 
-          {#if visualPrefs.spatialTargets}
-            <TargetOverlay
-              {mirrored}
-              activeMedia={source !== "idle"}
-              exercise={visualPrefs.exercise}
-              frame={visualFrame}
-              onRecalibrate={() => {
-                kinematicsAnalyzer.recalibrate();
-                refreshVisualFrame();
-              }}
-            />
-          {/if}
-
-          {#if source === "idle"}
-            <div class="idle" aria-live="polite">
-              {#if busy}
-                <p class="idle-title">{busy}</p>
-              {:else}
-                {#if problem}
-                  <p class="idle-title"><span class="mark alert" aria-hidden="true"></span>{problem.title}</p>
-                  <p class="idle-detail">{problem.detail}</p>
-                {:else}
-                  <p class="idle-title">See your pose, live</p>
-                  <p class="idle-detail">Frames and mini-squat timing stay on this device. Place any support chair to your side.</p>
-                {/if}
-                <button class="primary" type="button" onclick={startCamera}>Start camera</button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        {#if visualPrefs.coachAvatar}
-          <CoachAvatarCard
-            exercise={visualPrefs.exercise}
-            tempo={visualPrefs.tempo}
-            voicePhase={voice.phase}
-            locallyMuted={voice.locallyMuted}
-            getAudioElement={() => voiceAudio ?? null}
-            onSelectTempo={(tempo: DemoTempo) => updateVisualPrefs({ tempo })}
-          />
-        {/if}
-      </div>
-
-      {#if source === "camera"}
-        <div class="stage-caption" role="status" aria-live="polite">
-          {#if coachMemory.safetyHold.active}
-            <div class="caption-top">
-              <span class="mark alert" aria-hidden="true"></span>
-              <span class="caption-mode alert-text">Safety hold</span>
-              <button class="caption-action" type="button" onclick={resumeFromSafetyHold}>Clear hold &amp; recalibrate</button>
-            </div>
-            <p class="caption-line">Coaching paused — rest now. Stop immediately if you feel pain, dizziness, or unsteadiness.</p>
-          {:else if coachPaused}
-            <div class="caption-top">
-              <span class="mark" aria-hidden="true"></span>
-              <span class="caption-mode">Mini-squat coach paused · camera still live</span>
-            </div>
-            <p class="caption-line muted-line">Press Resume in the coach panel whenever you want to continue counting reps.</p>
-          {:else if !coachSnapshot || !coachSnapshot.calibrated}
-            <div class="caption-top">
-              <span class="mark" class:on={coachSnapshot?.phase === "calibrating"} aria-hidden="true"></span>
-              <span class="caption-mode">
-                {coachSnapshot?.phase === "calibrating"
-                  ? `Calibrating quiet stand · ${Math.round((coachSnapshot.calibrationProgress ?? 0) * 100)}%`
-                  : "Framing check · front view"}
+      <ul class="options">
+        <li>
+          <label class="switch">
+            <input type="checkbox" role="switch" bind:checked={settings.talkWithCoach} onchange={saveSettings} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="words">
+              <strong>Talk with the coach</strong>
+              <span>
+                Uses your microphone during a session. Your voice goes to the coach service, run by OpenAI, so it can
+                hear and answer you. When this is off the microphone is never used, and you answer with buttons.
               </span>
-              <span class="caption-delivery">{voiceModeLabel}</span>
-            </div>
-            <p class="caption-line">
-              {coachSnapshot?.framingIssue ??
-                "Stand tall facing the camera (light hand support beside you, never in front) for 2–3 seconds."}
-            </p>
-            {#if coachSnapshot?.phase === "calibrating"}
-              <div class="cal-track" aria-hidden="true">
-                <span style:width={`${Math.round(coachSnapshot.calibrationProgress * 100)}%`}></span>
-              </div>
-            {/if}
-          {:else if stageCue}
-            {@const badge = describeDeliveryBadge(stageCue)}
-            <div class="caption-top">
-              <span
-                class="mark"
-                class:on={stageCue.kind === "praise_linked" || stageCue.kind === "praise_streak"}
-                class:warn={stageCue.kind === "correction"}
-                aria-hidden="true"
-              ></span>
-              <span class="caption-mode">
-                {stageCue.kind === "correction"
-                  ? "Pace cue"
-                  : stageCue.kind === "framing_hint"
-                    ? "Framing note"
-                    : stageCue.kind === "rest_summary"
-                      ? "Rest note"
-                      : "Pace observation"}
-              </span>
-              <span class="caption-delivery" class:confirmed={badge.confirmedAudio} class:cut={badge.mutedOrDropped}>
-                {badge.label}
-              </span>
-            </div>
-            <p class="caption-line">{stageCue.captionText}</p>
-          {:else}
-            <div class="caption-top">
-              <span class="mark on" aria-hidden="true"></span>
-              <span class="caption-mode">
-                Calibrated · {activeTarget.targetDescription}
-              </span>
-              <span class="caption-delivery">{voiceModeLabel}</span>
-            </div>
-            <p class="caption-line">
-              {coachSnapshot.framingIssue ??
-                (validReps.length === 0
-                  ? "Baseline ready. Perform a comfortable shallow mini-squat with side fingertip support if needed."
-                  : `Rep #${validReps[validReps.length - 1]!.validIndex} recorded (${validReps[validReps.length - 1]!.descentS.toFixed(2)}s lower). Coach stays silent while pace stays steady.`)}
-            </p>
-          {/if}
-        </div>
-      {/if}
-
-      {#if visualPrefs.muscleGuide}
-        <MuscleGuideCard exercise={visualPrefs.exercise} frame={visualFrame} />
-      {/if}
-    </section>
-
-    <aside class="panel">
-      <div class="intro">
-        <h1>Pose Landmarker</h1>
-        <p class="lede">Tracks 33 body landmarks locally and times front-facing mini-squat reps in this browser.</p>
-
-        <div class="controls">
-          <button type="button" aria-pressed={mirrored} disabled={source === "idle"} onclick={() => (mirrored = !mirrored)}>
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 2v12" />
-              <path d="M5.5 5 2.5 8l3 3z" />
-              <path d="M10.5 5l3 3-3 3z" />
-            </svg>
-            Flip
-          </button>
-          {#if cameraOn}
-            <button type="button" onclick={reset}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4.5" y="4.5" width="7" height="7" /></svg>
-              Stop
-            </button>
-          {:else}
-            <button type="button" onclick={startCamera}>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 4.5h8v7h-8z" />
-                <path d="m10.5 7 3-1.75v5.5L10.5 9" />
-              </svg>
-              Start camera
-            </button>
-          {/if}
-          <button type="button" onclick={() => fileInput.click()}>
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 10.5v-8" />
-              <path d="M5 5.5l3-3 3 3" />
-              <path d="M3 10.5v3h10v-3" />
-            </svg>
-            Upload image
-          </button>
-          <input bind:this={fileInput} type="file" accept="image/*" hidden onchange={chooseImage} />
-        </div>
-      </div>
-
-      <VisualsControls
-        coachAvatar={visualPrefs.coachAvatar}
-        spatialTargets={visualPrefs.spatialTargets}
-        muscleGuide={visualPrefs.muscleGuide}
-        exercise={visualPrefs.exercise}
-        onToggleCoach={() => updateVisualPrefs({ coachAvatar: !visualPrefs.coachAvatar })}
-        onToggleTargets={() => updateVisualPrefs({ spatialTargets: !visualPrefs.spatialTargets })}
-        onToggleMuscles={() => updateVisualPrefs({ muscleGuide: !visualPrefs.muscleGuide })}
-        onSelectExercise={(exercise: ExerciseId) => updateVisualPrefs({ exercise })}
-      />
-
-      <section class="coach" aria-label="Mini-squat coach">
-        <h2 class="strip">
-          <span
-            class="mark"
-            class:on={source === "camera" && Boolean(coachSnapshot?.calibrated) && !coachPaused && !coachMemory.safetyHold.active}
-            class:alert={coachMemory.safetyHold.active}
-            aria-hidden="true"
-          ></span>
-          <span>Mini-squat</span>
-          <span class="rule" aria-hidden="true"></span>
-          <span>Set {coachMemory.set} · {coachHeadlineState}</span>
-        </h2>
-
-        <div class="target-block">
-          <div class="target-header">
-            <span class="field-label">Lowering target (user-selected)</span>
-            <span class="field-meta">&lt;{activeTarget.fastMaxS.toFixed(1)}s fast · {activeTarget.controlledMinS.toFixed(1)}s+ steady</span>
-          </div>
-          <div class="target-buttons" role="group" aria-label="Select practice lowering pace target">
-            {#each TARGET_OPTIONS as optId (optId)}
-              {@const opt = PACE_TARGETS[optId]}
-              <button
-                type="button"
-                aria-pressed={targetId === optId}
-                onclick={() => selectTarget(optId)}
-              >
-                {opt.label}
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        <div class="coach-controls">
-          <button type="button" disabled={source !== "camera" || coachMemory.safetyHold.active} onclick={toggleCoachPause}>
-            {#if coachPaused}
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path class="solid" d="M5 3.8 12 8l-7 4.2z" /></svg>
-              Resume
-            {:else}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <rect class="solid" x="4.5" y="4" width="2.3" height="8" />
-                <rect class="solid" x="9.2" y="4" width="2.3" height="8" />
-              </svg>
-              Pause
-            {/if}
-          </button>
-          <button type="button" disabled={source !== "camera"} onclick={recalibrateCoach}>
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3" />
-              <circle cx="8" cy="8" r="2.5" />
-            </svg>
-            Recalibrate
-          </button>
-          <button type="button" disabled={coachMemory.reps.length === 0 && !coachMemory.safetyHold.active} onclick={resetCoachSet}>
-            New set
-          </button>
-          {#if coachMemory.safetyHold.active}
-            <button class="stop-btn active" type="button" onclick={resumeFromSafetyHold}>
-              Clear hold
-            </button>
-          {:else}
-            <button class="stop-btn" type="button" onclick={triggerSafetyStop}>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 3.2v5.3" />
-                <rect class="solid" x="7.2" y="10.5" width="1.6" height="1.6" />
-              </svg>
-              Pain / unsteady
-            </button>
-          {/if}
-        </div>
-
-        {#if source === "image"}
-          <p class="coach-empty">Temporal mini-squat coaching needs a live camera stream rather than a single still image.</p>
-        {:else if comparison}
-          {@const latestStatus = paceStatus(comparison.latest)}
-          <div class="comparison" aria-label="Rep comparison">
-            <div class="comp-head">
-              <span>Rep comparison</span>
-              <span class="comp-sub">{activeTarget.shortLabel}</span>
-            </div>
-
-            {#if comparison.earlier}
-              {@const earlierStatus = paceStatus(comparison.earlier)}
-              <div class="comp-row">
-                <div class="comp-top">
-                  <span class="comp-label">{comparison.earlierLabel}</span>
-                  <span class="comp-val" class:steady={earlierStatus.tone === "steady"} class:warn={earlierStatus.tone === "warn"}>
-                    {comparison.earlier.descentS.toFixed(2)}s lower · {earlierStatus.label}
-                  </span>
-                </div>
-                <div class="bar comp-bar" aria-hidden="true">
-                  <span
-                    class:steady={earlierStatus.tone === "steady"}
-                    class:warn={earlierStatus.tone === "warn"}
-                    style:width={`${paceBarPercent(comparison.earlier.descentS)}%`}
-                  ></span>
-                </div>
-                <div class="comp-metrics">
-                  <span>Hold {comparison.earlier.bottomDwellS.toFixed(2)}s</span>
-                  <span>Rise {comparison.earlier.ascentS.toFixed(2)}s</span>
-                  <span>Depth {comparison.earlier.depth.toFixed(2)}×</span>
-                  <span>Shift {comparison.earlier.peakLateralShift !== null ? formatSigned(comparison.earlier.peakLateralShift * 100, "%", 0) : "Abstained"}</span>
-                </div>
-              </div>
-            {/if}
-
-            <div class="comp-row current">
-              <div class="comp-top">
-                <span class="comp-label">{comparison.latestLabel}</span>
-                <span class="comp-val" class:steady={latestStatus.tone === "steady"} class:warn={latestStatus.tone === "warn"}>
-                  {comparison.latest.descentS.toFixed(2)}s lower · {latestStatus.label}
-                </span>
-              </div>
-              <div class="bar comp-bar" aria-hidden="true">
-                <span
-                  class:steady={latestStatus.tone === "steady"}
-                  class:warn={latestStatus.tone === "warn"}
-                  style:width={`${paceBarPercent(comparison.latest.descentS)}%`}
-                ></span>
-              </div>
-              <div class="comp-metrics">
-                <span>Hold {comparison.latest.bottomDwellS.toFixed(2)}s</span>
-                <span>Rise {comparison.latest.ascentS.toFixed(2)}s</span>
-                <span>Depth {comparison.latest.depth.toFixed(2)}×</span>
-                <span>KASR Δ {formatSigned(comparison.latest.bottomKasrDelta, "", 2)}</span>
-              </div>
-            </div>
-          </div>
-        {:else}
-          <p class="coach-empty">
-            {source === "camera"
-              ? "Stand tall for 2–3 seconds to calibrate baseline hip height, then perform shallow mini-squats."
-              : "Start the camera to measure lowering tempo and compare reps locally."}
-          </p>
-        {/if}
-
-        {#if recentReps.length > 0}
-          <ul class="rep-log" aria-label="Recent reps in session memory">
-            {#each recentReps as item (item.rep)}
-              <li>
-                <span class="rep-id">{item.verdict === "valid" ? `Rep #${item.validIndex}` : `Attempt ${item.rep}`}</span>
-                {#if item.verdict === "valid"}
-                  <span class="rep-detail">
-                    {item.descentS.toFixed(2)}s down · {item.ascentS.toFixed(2)}s up{item.overlappedCueId ? " · overlapped cue" : ""}
-                  </span>
-                {:else}
-                  <span class="rep-detail muted">Skipped · {item.rejectReason ? describeRejectReason(item.rejectReason) : "incomplete"}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-        {#if latestCue && (latestCue.delivery === "dropped" || latestCue.delivery === "waiting_stillness")}
-          {@const latestBadge = describeDeliveryBadge(latestCue)}
-          <div class="cue-status">
-            <span class="cue-badge" class:cut={latestBadge.mutedOrDropped}>
-              {latestBadge.label}
             </span>
-          </div>
-        {/if}
+          </label>
+        </li>
+        <li>
+          <label class="switch">
+            <input type="checkbox" role="switch" bind:checked={settings.readAloud} onchange={saveSettings} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="words">
+              <strong>Sound</strong>
+              <span>The coach speaks each step and a soft tone marks each raise. The words are always on screen too.</span>
+            </span>
+          </label>
+        </li>
+        <li>
+          <label class="switch">
+            <input type="checkbox" role="switch" bind:checked={settings.allowPhoto} onchange={saveSettings} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="words">
+              <strong>Let the coach look when I ask</strong>
+              <span>
+                Off unless you turn it on. When it is on and you ask “what can you see?”, one still photo from your
+                camera is sent to answer that question. No photo is sent at any other time, and no video ever is.
+              </span>
+            </span>
+          </label>
+        </li>
+        <li>
+          <label class="switch">
+            <input type="checkbox" role="switch" bind:checked={settings.showOutline} onchange={saveSettings} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="words">
+              <strong>Show my outline on the picture</strong>
+              <span>Draws lines over your arms and body so you can see what the camera is following.</span>
+            </span>
+          </label>
+        </li>
+      </ul>
 
-        <p class="safety-note">
-          Stop if you feel pain, dizziness, or unsteadiness. Practice tempo feedback only — not medical judgment or a clinical chair-stand test.
+      <fieldset class="choice">
+        <legend>Raises in one set</legend>
+        <p>Use the number your therapist gave you. It never changes by itself.</p>
+        <div class="segments">
+          {#each RAISE_CHOICES as count (count)}
+            <label>
+              <input type="radio" name="raises" value={count} bind:group={settings.raisesPerSet} onchange={saveSettings} />
+              <span>{count}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+
+      <section class="plain">
+        <h2>Your diary</h2>
+        <p>
+          {diary.length === 0
+            ? "Nothing is saved yet."
+            : `${diary.length} ${diary.length === 1 ? "session is" : "sessions are"} saved on this device only.`}
+        </p>
+        {#if diary.length > 0}
+          {#if confirmingClear}
+            <div class="row">
+              <button class="btn warn" onclick={clearMyDiary}>Yes, delete my diary</button>
+              <button class="btn ghost" onclick={() => (confirmingClear = false)}>Keep it</button>
+            </div>
+          {:else}
+            <button class="btn ghost" onclick={() => (confirmingClear = true)}>Delete my diary</button>
+          {/if}
+        {/if}
+      </section>
+
+    </main>
+  </div>
+{:else if view.step === "home"}
+  <div class="page">
+    <header class="top">
+      <span class="wordmark" aria-label="wiipt">wii<b>pt</b></span>
+      <button class="btn quiet" onclick={() => openSettings(true)}>
+        <Icon name="settings" />
+        Settings
+      </button>
+    </header>
+    <main class="column">
+      <p class="date">{today}</p>
+      <h1 tabindex="-1" bind:this={headingEl}>{greeting}</h1>
+
+      <section class="today" aria-labelledby="today-title">
+        <div class="today-head">
+          <span class="figure" aria-hidden="true">
+            <svg width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+              <circle cx="28" cy="11" r="6" />
+              <path d="M28 19v18M28 37l-7 14M28 37l7 14M8 21l20 3 20-3" />
+            </svg>
+          </span>
+          <div>
+            <h2 id="today-title">Side arm raises</h2>
+            <p>Standing. {settings.raisesPerSet} slow raises.</p>
+          </div>
+        </div>
+        <button class="btn primary start" onclick={start}>Start</button>
+        <p class="consent">
+          {#if settings.talkWithCoach}
+            Start turns on your camera and microphone. Your voice goes to the talking coach so it can hear and answer
+            you.
+            {#if settings.allowPhoto}
+              The camera picture stays on this device, except one still photo each time you ask the coach what it can
+              see.
+            {:else}
+              The camera picture stays on this device.
+            {/if}
+          {:else}
+            Start turns on your camera. The picture stays on this device. The microphone is not used.
+          {/if}
         </p>
       </section>
 
-      <section class="voice" aria-label="Voice call">
-        <h2 class="strip">
-          <span class="mark" class:on={voice.phase === "live"} class:alert={Boolean(voice.error)} aria-hidden="true"></span>
-          <span>Voice</span>
-          <span class="rule" aria-hidden="true"></span>
-          <span>
-            {voice.phase === "live"
-              ? voice.locallyMuted
-                ? "Muted locally"
-                : voice.detail ?? "Live"
-              : voice.phase === "connecting"
-                ? voice.detail ?? "Connecting"
-                : "Off · captions active"}
-          </span>
-        </h2>
-        <div class="voice-row">
-          <button class:primary={voice.phase === "idle"} type="button" onclick={toggleCall}>
-            {#if voice.phase === "idle"}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4.2 2.5h2.3l1 3-1.4 1.1a8.2 8.2 0 0 0 3.3 3.3l1.1-1.4 3 1v2.3a1.2 1.2 0 0 1-1.2 1.2A9.8 9.8 0 0 1 3 3.7a1.2 1.2 0 0 1 1.2-1.2z" />
-              </svg>
-              Call
-            {:else if voice.phase === "connecting"}
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-              Cancel
-            {:else}
-              <svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4.5" y="4.5" width="7" height="7" /></svg>
-              End call
-            {/if}
-          </button>
-        </div>
-        <div class="consent-list">
-          <label class="optin">
-            <input
-              type="checkbox"
-              bind:checked={allowVoiceCoaching}
-              onchange={handleVoiceCoachingToggle}
-            />
-            <span>Speak coaching cues in call (sends rep numbers, no images)</span>
-          </label>
-          <label class="optin">
-            <input
-              type="checkbox"
-              bind:checked={allowSnapshots}
-              onchange={() => voiceController.notifySnapshotOptIn(allowSnapshots)}
-            />
-            <span>Allow camera snapshots (1 still frame only when asked)</span>
-          </label>
-        </div>
-        {#if voice.error}
-          <p class="voice-msg alert" role="alert">{voice.error} On-screen coaching captions remain active.</p>
-        {:else if voice.snapshotStatus}
-          <p class="voice-msg" aria-live="polite">{voice.snapshotStatus}</p>
-        {:else if voice.phase === "idle" && voice.detail}
-          <p class="voice-msg" aria-live="polite">{voice.detail}</p>
-        {:else if allowSnapshots && source !== "camera"}
-          <p class="voice-msg">Snapshots only work when the live camera is running.</p>
-        {:else if allowVoiceCoaching && voice.phase === "idle"}
-          <p class="voice-msg">Start a call to hear spoken cues; captions already run locally.</p>
-        {/if}
-        <audio bind:this={voiceAudio} autoplay playsinline></audio>
-      </section>
-
-      <section class="readout">
-        <h2 class="strip">
-          <span>Visibility</span>
-          <span class="rule" aria-hidden="true"></span>
-          {#if summary}<span>{summary.worldJoints} 3D joints</span>{/if}
-        </h2>
-        {#if summary}
-          <dl class="rows">
-            <div class="row mean">
-              <dt>Mean</dt>
-              <div class="bar" aria-hidden="true"><span style:width={percent(summary.visibility)}></span></div>
-              <dd>{percent(summary.visibility)}</dd>
+      <section class="how" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <ol>
+          <li>
+            <span class="num" aria-hidden="true">1</span>
+            <div><strong>Stand back</strong><span>Stand where the camera sees all of you. It moves on by itself.</span></div>
+          </li>
+          <li>
+            <span class="num" aria-hidden="true">2</span>
+            <div><strong>Lift your arms</strong><span>The coach talks you through it and counts for you.</span></div>
+          </li>
+          <li>
+            <span class="num" aria-hidden="true">3</span>
+            <div>
+              <strong>Say how it felt</strong>
+              <span>{settings.talkWithCoach ? "Say it out loud, or press a button." : "Press a button to answer."}</span>
             </div>
-            {#each summary.regions as region (region.name)}
-              <div class="row">
-                <dt>{region.name}</dt>
-                <div class="bar" aria-hidden="true"><span style:width={percent(region.visibility)}></span></div>
-                <dd>{percent(region.visibility)}</dd>
-              </div>
-            {/each}
-          </dl>
-        {:else if analyzed}
-          <p class="hint">
-            <strong>No pose in frame.</strong>
-            {source === "camera"
-              ? "Step back until your head, hips and feet are all in view."
-              : "No person was found in this image. Try one that shows a whole body."}
-          </p>
+          </li>
+        </ol>
+        <p class="aside">
+          {settings.talkWithCoach
+            ? "You can say “pause” or “stop” at any time. If anything hurts, say so and we stop."
+            : "You can press Pause or Stop at any time."}
+        </p>
+      </section>
+
+      <section class="diary" aria-labelledby="diary-title">
+        <h2 id="diary-title">Your diary</h2>
+        {#if diary.length === 0}
+          <p class="empty">Your finished sessions will show up here. They are kept on this device only.</p>
         {:else}
-          <p class="hint">Start the camera or upload an image to see how clearly each part of the body is tracked.</p>
+          <p class="streak">
+            {streak > 1 ? `${streak} days in a row.` : streak === 1 ? "One day done. Keep it going." : "Welcome back."}
+          </p>
+          <ol class="week" aria-label="The last seven days">
+            {#each week as day (day.label + day.today)}
+              <li class:done={day.done} class:this-day={day.today}>
+                <span class="dot" aria-hidden="true">{#if day.done}<Icon name="check" size={18} />{/if}</span>
+                <span>{day.label}<span class="sr">{day.done ? ", done" : ", no session"}</span></span>
+              </li>
+            {/each}
+          </ol>
+          <ul class="entries">
+            {#each diary.slice(0, 5) as entry (entry.id)}
+              <li>
+                <div>
+                  <strong>{entryDate(entry)}</strong>
+                  <span>{entryTime(entry)}</span>
+                </div>
+                <div>
+                  <span>{entrySummary(entry)}</span>
+                  {#if entry.ended === "safety"}
+                    <span class="flag"><Icon name="alert" size={18} /> Stopped for pain or unsteadiness</span>
+                  {:else if entry.feeling}
+                    <span>{FEELING_WORDS[entry.feeling]}</span>
+                  {/if}
+                </div>
+              </li>
+            {/each}
+          </ul>
+          <p class="aside">Kept on this device only.</p>
         {/if}
       </section>
-    </aside>
+    </main>
+  </div>
+{:else if view.step === "done"}
+  <div class="page">
+    <header class="top">
+      <span class="wordmark" aria-label="wiipt">wii<b>pt</b></span>
+    </header>
+    <main class="column finish" class:safety={view.ended === "safety"}>
+      <span class="badge" aria-hidden="true"><Icon name={view.ended === "safety" ? "alert" : "check"} size={40} /></span>
+      <h1 tabindex="-1" bind:this={captionEl}>{doneTitle}</h1>
+      <p class="lede" aria-live="polite">{doneLede}</p>
+      {#if view.totalRaises > 0}
+        <dl class="tally">
+          <div><dt>Raises</dt><dd>{view.totalRaises}</dd></div>
+          <div><dt>Sets</dt><dd>{view.set}</dd></div>
+          {#if view.feeling && view.ended !== "safety"}
+            <div><dt>How it felt</dt><dd class="word">{view.feeling === "good" ? "Good" : "Hard"}</dd></div>
+          {/if}
+        </dl>
+      {/if}
+      <p class="aside">
+        <Icon name="shield" size={20} />
+        {view.voice === "off"
+          ? settings.talkWithCoach
+            ? "The camera and microphone are now off."
+            : "The camera is now off."
+          : "The camera is off. The microphone switches off as soon as the coach finishes speaking."}
+        {view.saved === false ? " This device would not save the session to your diary." : ""}
+      </p>
+      <button class="btn primary start" onclick={goHome}>Back to home</button>
+    </main>
+  </div>
+{:else}
+  <div class="session" class:asking style:--ratio={ratio}>
+    <section class="stage" aria-label="Your camera picture">
+      <div class="frame">
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video bind:this={video} playsinline muted></video>
+        <canvas bind:this={canvas}></canvas>
 
-    <footer class="note">
-      <p>
-        MediaPipe Pose Landmarker (lite) and mini-squat rep timing run on this device. Camera frames never leave the browser unless you enable on-demand snapshots; short rep measurements only go to voice when spoken cues are opted in.
+        <div class="strip">
+          <span class="pill" class:ok={sight.ok && !view.cameraProblem}>
+            <Icon name={sight.ok ? "eye" : "eye-off"} size={20} />
+            {view.cameraProblem ? "Camera off" : sight.text}
+          </span>
+          <span class="pill muted">
+            <Icon name="shield" size={20} />
+            {sendsPhoto ? "A photo is sent only when you ask" : "Picture stays on this device"}
+          </span>
+        </div>
+
+        {#if view.cameraProblem}
+          <div class="blocked">
+            <Icon name="eye-off" size={44} />
+            <h2>{cameraTitle[view.cameraProblem]}</h2>
+            {#if view.cameraProblem !== "unsupported"}
+              <button class="btn primary" onclick={retryCamera}>
+                <Icon name="retry" />
+                Try again
+              </button>
+            {/if}
+          </div>
+        {:else if view.step === "starting"}
+          <div class="blocked">
+            <span class="spinner" aria-hidden="true"></span>
+            <h2>Getting ready</h2>
+            <p>Your browser may ask to use the camera{settings.talkWithCoach ? " and microphone" : ""}. Choose Allow.</p>
+          </div>
+        {:else if view.step === "framing"}
+          <div class="ready" role="progressbar" aria-label="Getting you in view" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(view.readyProgress * 100)}>
+            <span>{view.readyProgress > 0 && sight.ok ? "Hold still" : "Finding you"}</span>
+            <span class="bar"><span style:transform={`scaleX(${sight.ok ? view.readyProgress : 0})`}></span></span>
+          </div>
+        {:else if view.step === "raising"}
+          <p class="count" aria-label={`${view.raises} of ${view.targetRaises} raises`}>
+            <strong>{view.raises}</strong><span>of {view.targetRaises}</span>
+          </p>
+        {/if}
+      </div>
+    </section>
+
+    <section class="coach" aria-label="Coach">
+      <header class="coach-top">
+        <span class="wordmark small" aria-label="wiipt">wii<b>pt</b></span>
+        <ol class="steps" aria-label="Steps">
+          {#each STEPS as label, index (label)}
+            <li class:now={stepNumber === index + 1} class:past={stepNumber > index + 1} aria-current={stepNumber === index + 1 ? "step" : undefined}>
+              <span class="num">{#if stepNumber > index + 1}<Icon name="check" size={18} />{:else}{index + 1}{/if}</span>
+              <span class="label">{label}</span>
+            </li>
+          {/each}
+        </ol>
+      </header>
+
+      <div class="say">
+        <div class="caption-live" aria-live="polite" tabindex="-1" bind:this={captionEl}>
+          {#key captionKey}
+            <p class="caption">{view.caption}</p>
+          {/key}
+        </div>
+        <p class="status {status.tone}" class:empty={!status.text}>
+          <span class="status-icon" class:pulse={status.tone === "listen"}><Icon name={status.icon} /></span>
+          <span role="status">{status.text}</span>
+        </p>
+        {#if live && view.heard && (view.hearing || view.awaitingAnswer)}
+          <p class="heard"><span>You said</span> “{view.heard}”</p>
+        {/if}
+      </div>
+
+      {#if view.awaitingAnswer && !view.paused}
+        <div class="answers" role="group" aria-label={view.step === "feedback" ? "How did that feel?" : "One more set?"}>
+          {#if view.step === "feedback"}
+            <button class="btn answer" onclick={() => (session.answerFeeling("good"), afterPress())}>It felt good</button>
+            <button class="btn answer" onclick={() => (session.answerFeeling("hard"), afterPress())}>It was hard</button>
+            <button class="btn answer hurt" onclick={() => session.answerFeeling("hurt")}>It hurt</button>
+          {:else}
+            <button class="btn answer" onclick={() => (session.answerAnother(true), afterPress())}>One more set</button>
+            <button class="btn answer" onclick={() => session.answerAnother(false)}>Finish for today</button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if view.voiceNotice}
+        <div class="notice" role="status">
+          <Icon name="mic-off" />
+          <p>{view.voiceNotice}</p>
+          {#if view.canRetryVoice}
+            <button class="btn ghost small" onclick={() => session.retryVoice()}>Try the voice again</button>
+          {/if}
+        </div>
+      {/if}
+
+    </section>
+
+    <footer class="controls" aria-label="Session controls">
+      <div class="row">
+        {#if asking}
+          <!-- Nothing is running to pause while a question is waiting. -->
+        {:else if view.paused}
+          <button class="btn primary" onclick={() => (session.resume(), afterPress())}>
+            <Icon name="play" />
+            Continue
+          </button>
+        {:else}
+          <button class="btn ghost" onclick={() => (session.pause(), afterPress())} disabled={view.step === "starting" || view.cameraProblem !== null}>
+            <Icon name="pause" />
+            Pause
+          </button>
+        {/if}
+        <button class="btn ghost" onclick={() => session.stop()}>
+          <Icon name="stop" />
+          Stop
+        </button>
+      </div>
+      {#if !(asking && view.step === "feedback")}
+        <button class="btn warn" onclick={() => session.safetyStop()}>
+          <Icon name="alert" />
+          Pain or unsteady
+        </button>
+      {/if}
+      <p class="mic">
+        <Icon name={live ? "mic" : "mic-off"} size={20} />
+        {live ? "Microphone on" : view.voice === "connecting" ? "Microphone starting" : "Microphone off"}
       </p>
     </footer>
-  </main>
-</div>
-
-<style>
-  .page {
-    max-width: 82rem;
-    margin: 0 auto;
-    padding: 1.25rem;
-  }
-
-  .masthead {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0 0 0.875rem;
-  }
-
-  .wordmark {
-    font-weight: 600;
-    font-size: 0.9375rem;
-    letter-spacing: -0.01em;
-  }
-
-  .masthead-note {
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .demo {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 25rem;
-    grid-template-areas: "view panel" "note note";
-    background: var(--surface);
-    border: 1px solid var(--line);
-  }
-
-  /* The mono label row that heads a block: label, hairline, figures. */
-  .strip {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    margin: 0;
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    font-weight: 400;
-    line-height: 1;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    overflow: hidden;
-  }
-
-  .strip > span:last-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .rule {
-    flex: 1;
-    min-width: 0.5rem;
-    height: 1px;
-    background: var(--line);
-  }
-
-  .mark {
-    flex: none;
-    width: 0.4375rem;
-    height: 0.4375rem;
-    border: 1px solid var(--muted);
-    transform: rotate(45deg);
-  }
-
-  .mark.on {
-    border-color: var(--ink);
-    background: var(--ink);
-  }
-
-  .mark.warn {
-    border-color: var(--warn);
-    background: var(--warn);
-  }
-
-  .mark.alert {
-    border-color: var(--alert);
-    background: var(--alert);
-  }
-
-  .view {
-    grid-area: view;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .stage-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    flex: 1;
-    min-width: 0;
-  }
-
-  .stage-row.with-coach {
-    grid-template-columns: minmax(0, 1fr) 16rem;
-  }
-
-  .stage-row.with-coach .stage {
-    height: 100%;
-    max-height: none;
-  }
-
-  .view > .strip {
-    height: 2.25rem;
-    padding: 0 0.875rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .view > .strip .mark {
-    margin-right: -0.25rem;
-  }
-
-  .state {
-    color: var(--ink);
-  }
-
-  /* The stage letterboxes; the frame inside takes the media's exact aspect ratio,
-     so the video, image and canvas always share one box. */
-  .stage {
-    position: relative;
-    container-type: size;
-    display: grid;
-    place-items: center;
-    width: 100%;
-    aspect-ratio: var(--ratio);
-    min-height: 15rem;
-    max-height: min(78svh, 46rem);
-    background: var(--stage);
-    overflow: hidden;
-  }
-
-  .frame {
-    position: relative;
-    width: min(100cqw, 100cqh * var(--ratio));
-    aspect-ratio: var(--ratio);
-  }
-
-  .frame.mirrored {
-    transform: scaleX(-1);
-  }
-
-  .frame > * {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .frame > [hidden] {
-    display: none;
-  }
-
-  /* Standing-distance caption bar docked cleanly below the camera stage so ankles never clip. */
-  .stage-caption {
-    padding: 0.85rem 1rem 0.95rem;
-    background: var(--surface);
-    border-top: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .caption-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem;
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .caption-mode {
-    color: var(--ink);
-  }
-
-  .caption-mode.alert-text {
-    color: var(--alert);
-  }
-
-  .caption-delivery {
-    margin-left: auto;
-    color: var(--muted);
-  }
-
-  .caption-delivery.confirmed {
-    color: var(--steady);
-  }
-
-  .caption-delivery.cut {
-    color: var(--warn);
-  }
-
-  .caption-action {
-    margin-left: auto;
-    min-height: 1.75rem;
-    padding: 0 0.6rem;
-    font-size: 0.75rem;
-  }
-
-  .caption-line {
-    margin: 0.375rem 0 0;
-    max-width: 68ch;
-    color: var(--ink);
-    font-size: 1.0625rem;
-    font-weight: 500;
-    line-height: 1.38;
-    letter-spacing: -0.01em;
-  }
-
-  .caption-line.muted-line {
-    color: var(--muted);
-    font-weight: 400;
-  }
-
-  .cal-track {
-    height: 0.1875rem;
-    margin-top: 0.5rem;
-    background: var(--line);
-  }
-
-  .cal-track span {
-    display: block;
-    height: 100%;
-    background: var(--ink);
-    transition: width 0.16s ease-out;
-  }
-
-  .idle {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 1.5rem;
-    text-align: center;
-  }
-
-  /* Viewfinder corners: the empty stage reads as a camera waiting, not a blank box. */
-  .idle::before,
-  .idle::after {
-    content: "";
-    position: absolute;
-    inset: 0.875rem;
-    pointer-events: none;
-    --tick: 1.125rem;
-    --ink-line: var(--dim);
-    background:
-      linear-gradient(var(--ink-line) 0 0) top left / var(--tick) 1px,
-      linear-gradient(var(--ink-line) 0 0) top left / 1px var(--tick),
-      linear-gradient(var(--ink-line) 0 0) bottom right / var(--tick) 1px,
-      linear-gradient(var(--ink-line) 0 0) bottom right / 1px var(--tick);
-    background-repeat: no-repeat;
-  }
-
-  .idle::after {
-    transform: scaleX(-1);
-  }
-
-  .idle p {
-    margin: 0;
-    max-width: 28rem;
-    text-wrap: balance;
-  }
-
-  .idle-title {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    font-size: 1.125rem;
-    font-weight: 500;
-    letter-spacing: -0.015em;
-  }
-
-  .idle-detail {
-    margin-top: 0.375rem;
-    color: var(--muted);
-    font-size: 0.875rem;
-  }
-
-  .panel {
-    grid-area: panel;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    border-left: 1px solid var(--line);
-  }
-
-  .intro {
-    padding: 1rem 1rem 1.125rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  h1 {
-    margin: 0;
-    font-size: 1.125rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.3;
-  }
-
-  .lede {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
-    font-size: 0.875rem;
-  }
-
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-    margin-top: 0.875rem;
-  }
-
-  button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    min-height: 2rem;
-    padding: 0 0.7rem 0 0.55rem;
-    border: 1px solid var(--line-strong);
-    border-radius: 0;
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      background-color 0.15s ease-out,
-      border-color 0.15s ease-out;
-  }
-
-  button:hover:not(:disabled) {
-    border-color: var(--ink);
-    background: var(--raised);
-  }
-
-  button:active:not(:disabled) {
-    background: var(--line);
-  }
-
-  button:disabled {
-    border-color: var(--line);
-    color: var(--dim);
-    cursor: not-allowed;
-  }
-
-  button[aria-pressed="true"]:not(:disabled) {
-    border-color: var(--ink);
-    background: var(--raised);
-  }
-
-  button svg {
-    width: 1rem;
-    height: 1rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.25;
-    stroke-linejoin: miter;
-  }
-
-  button svg .solid {
-    fill: currentColor;
-    stroke: none;
-  }
-
-  button.primary {
-    min-height: 2.375rem;
-    margin-top: 1.125rem;
-    padding: 0 1.125rem;
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--bg);
-  }
-
-  .voice-row button.primary {
-    margin-top: 0;
-    min-height: 2rem;
-    padding: 0 0.85rem 0 0.65rem;
-  }
-
-  button.primary:hover {
-    background: transparent;
-    color: var(--ink);
-  }
-
-  .coach {
-    padding: 1rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .target-block {
-    margin-top: 0.875rem;
-  }
-
-  .target-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.45rem;
-  }
-
-  .field-label {
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
-
-  .field-meta {
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .target-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-
-  .target-buttons button {
-    padding: 0 0.6rem;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .coach-controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-    margin-top: 0.65rem;
-  }
-
-  .coach-controls button {
-    padding: 0 0.6rem;
-    font-size: 0.75rem;
-  }
-
-  .stop-btn {
-    border-color: var(--alert);
-    color: var(--ink);
-  }
-
-  .stop-btn.active {
-    background: var(--raised);
-    border-color: var(--ink);
-  }
-
-  .coach-empty {
-    margin: 0.875rem 0 0;
-    color: var(--muted);
-    font-size: 0.8125rem;
-    line-height: 1.45;
-  }
-
-  .comparison {
-    margin-top: 0.875rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .comp-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .comp-sub {
-    color: var(--ink);
-  }
-
-  .comp-row {
-    margin-top: 0.65rem;
-  }
-
-  .comp-row.current {
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .comp-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.4rem;
-    font-size: 0.8125rem;
-  }
-
-  .comp-label {
-    color: var(--muted);
-  }
-
-  .comp-row.current .comp-label {
-    color: var(--ink);
-    font-weight: 500;
-  }
-
-  .comp-val {
-    font-family: var(--mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink);
-  }
-
-  .comp-val.steady {
-    color: var(--steady);
-  }
-
-  .comp-val.warn {
-    color: var(--warn);
-  }
-
-  .comp-bar {
-    margin: 0.35rem 0;
-    height: 0.3125rem;
-  }
-
-  .bar span.steady {
-    background: var(--steady);
-  }
-
-  .bar span.warn {
-    background: var(--warn);
-  }
-
-  .comp-metrics {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55rem 0.75rem;
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .rep-log {
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0.625rem 0 0;
-    border-top: 1px solid var(--line);
-    display: grid;
-    gap: 0.3rem;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .rep-log li {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-
-  .rep-id {
-    color: var(--ink);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-  }
-
-  .rep-detail {
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    text-align: right;
-  }
-
-  .rep-detail.muted {
-    color: var(--muted);
-  }
-
-  .cue-status {
-    margin-top: 0.75rem;
-    padding: 0.6rem 0.65rem;
-    background: var(--stage);
-    border: 1px solid var(--line);
-  }
-
-  .cue-badge {
-    display: inline-block;
-    font-family: var(--mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .cue-badge.cut {
-    color: var(--warn);
-  }
-
-  .safety-note {
-    margin: 0.75rem 0 0;
-    color: var(--muted);
-    font-size: 0.75rem;
-    line-height: 1.4;
-  }
-
-  .readout {
-    padding: 1rem;
-  }
-
-  .rows {
-    display: grid;
-    gap: 0.625rem;
-    margin: 0.875rem 0 0;
-  }
-
-  .row {
-    display: grid;
-    grid-template-columns: 6.75rem minmax(0, 1fr) 2.75rem;
-    align-items: center;
-    column-gap: 0.75rem;
-    font-size: 0.8125rem;
-    line-height: 1.4;
-  }
-
-  dt {
-    color: var(--muted);
-  }
-
-  dd {
-    margin: 0;
-    font-family: var(--mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-  }
-
-  .row.mean {
-    padding-bottom: 0.625rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .row.mean dt {
-    color: var(--ink);
-    font-weight: 500;
-  }
-
-  .bar {
-    height: 0.25rem;
-    background: var(--line);
-  }
-
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--ink);
-    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .hint {
-    margin: 0.875rem 0 0;
-    max-width: 38ch;
-    color: var(--muted);
-    font-size: 0.875rem;
-  }
-
-  .hint strong {
-    color: var(--ink);
-    font-weight: 500;
-  }
-
-  .voice {
-    padding: 1rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .voice-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-top: 0.75rem;
-  }
-
-  .consent-list {
-    display: grid;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-  }
-
-  .optin {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    color: var(--muted);
-    font-size: 0.8125rem;
-    line-height: 1.35;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .optin input {
-    accent-color: var(--ink);
-    margin: 0.15rem 0 0;
-    flex: none;
-  }
-
-  .voice-msg {
-    margin: 0.625rem 0 0;
-    color: var(--muted);
-    font-size: 0.8125rem;
-  }
-
-  .voice-msg.alert {
-    color: var(--alert);
-  }
-
-  .note {
-    grid-area: note;
-    padding: 0.625rem 0.875rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .note p {
-    margin: 0;
-    max-width: 75ch;
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
-
-  @media (max-width: 60rem) {
-    .demo {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-areas: "view" "panel" "note";
-    }
-
-    .stage-row.with-coach {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .stage {
-      min-height: 16rem;
-      max-height: 68svh;
-    }
-
-    .panel {
-      border-left: 0;
-      border-top: 1px solid var(--line);
-    }
-
-    .masthead {
-      flex-wrap: wrap;
-    }
-  }
-
-  @media (max-width: 30rem) {
-    .page {
-      padding: 0.625rem;
-    }
-
-    .stage-caption {
-      padding: 0.55rem 0.7rem 0.65rem;
-    }
-
-    .caption-line {
-      font-size: 0.9375rem;
-    }
-
-    .caption-delivery {
-      margin-left: 0;
-      width: 100%;
-    }
-  }
-
-  @media (pointer: coarse) {
-    button {
-      min-height: 2.75rem;
-      padding: 0 0.9rem 0 0.75rem;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    button,
-    .bar span,
-    .cal-track span {
-      transition: none;
-    }
-  }
-</style>
+  </div>
+{/if}

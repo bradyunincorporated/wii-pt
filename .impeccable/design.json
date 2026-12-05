@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T17:40:00Z",
+  "title": "Design System: wiipt",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal Green",
+        "canonical": "#2dff8a"
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Night Green",
+        "canonical": "#020a06"
+      },
+      "warn": {
+        "role": "semantic",
+        "displayName": "Amber",
+        "canonical": "#ffb21f"
+      }
+    },
+    "shadows": {
+      "primary-glow": "0 14px 34px -14px rgba(45,255,138,0.55)"
+    },
+    "motion": {
+      "ease": "cubic-bezier(0.16, 1, 0.3, 1)",
+      "caption-in": "0.45s",
+      "reducedMotion": "animations removed"
+    },
+    "breakpoints": {
+      "stacked": "(max-width: 860px), (orientation: portrait)"
+    },
+    "narrative": {
+      "northStar": "One thing at a time, said aloud and shown large.",
+      "rules": [
+        "One primary action per screen",
+        "Every voice action has a button",
+        "Never claim what the app cannot sense"
+      ]
+    }
+  }
+}
