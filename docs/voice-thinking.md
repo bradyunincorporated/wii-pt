@@ -18,7 +18,8 @@ person ⇄ gpt-live-1.1 (WebRTC, speech both ways)
 1. The live model hears a question it should not answer alone and raises a client delegation.
 2. The browser sends the person's last words and a short note of where the session is (step, count,
    whether the camera can follow them) to `/api/voice/think`. A still photo is attached only when the
-   person has switched on "Let the coach look when I ask" and asks what the coach can see.
+   person has switched on "Let the coach look when I ask" and asks something that needs a look
+   ("what can you see?", "how is this?", "is this too high?").
 3. The Worker and the Express backend build the same upstream request from `shared/voice-core.js`.
 4. The answer goes back to the live model against the same `delegation_id`, and the coach says it.
 

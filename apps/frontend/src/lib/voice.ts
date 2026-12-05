@@ -107,13 +107,25 @@ const COACHING_OPT_IN_INSTRUCTION =
 const COACHING_OPT_OUT_INSTRUCTION =
   "Proactive movement coaching is now turned off. Stay silent unless the user speaks to you directly, and do not give unsolicited exercise cues.";
 
-// Only a plain request to look counts; a passing "I see" must never send a photo.
-const PHOTO_QUESTION_RE =
-  /\b(what (can|do|could) you see|(can|could|do) you see\b|see me\b|look at (me|my|this|how)|have a look|take a look|how (do|am) i (look|looking|stand|standing)|am i (in|standing|far|close|straight))/i;
+// A question about how the person looks or is positioned right now needs a photo: "how is this?",
+// "is this too high?", "am I doing it right?". A passing "I see" or a question about anything else
+// must never send one.
+const PHOTO_QUESTION_RE = new RegExp(
+  [
+    "\\b(what (can|do|could) you see|(can|could|do|did) you see\\b|see me\\b|have a look|take a look|check (me|my|this|that)\\b)",
+    "\\blook(ing)? at (me|my|this|that|how)\\b",
+    "\\bhow('s| is| about| does| was)? (this|that)\\b|\\bhow (do|did) i look|\\bhow am i\\b|\\bhow are my\\b|\\bhow does it look",
+    "\\b(is|was|are|am) (this|that|i|my \\w+|these|they)\\b.{0,30}\\b(high|low|far|close|wide|straight|level|even|right|correct|ok|okay|good|enough|wrong|bent|crooked)\\b",
+    "\\btoo (high|low|far|wide|close)\\b|\\b(high|low|far|straight|level|wide) enough\\b",
+    "\\blike (this|that)\\b",
+    "\\b(doing|done) (it|this|that) (right|correctly|properly|wrong|okay|ok)\\b",
+  ].join("|"),
+  "i",
+);
 const USER_TURN_GAP_MS = 4000;
 
 const GUIDED_PHOTO_ON_INSTRUCTION =
-  "The person has now allowed the helper to look at one still photo from their camera when they ask what you can see; delegate those questions. Never claim to see movement from a still photo.";
+  "The person has now allowed the helper to look at one still photo from their camera. Whenever they ask anything that needs eyes on them, delegate it at once, without asking them to confirm and without waiting for the words photo or screenshot: for example \"how is this?\", \"is this too high?\", \"am I doing it right?\", \"are my arms level?\", \"how do I look?\", \"can you see me?\". Never answer such a question from a guess, and never say you cannot see. Say what the helper reports in your own plain words. Never claim to see movement from a still photo.";
 const GUIDED_PHOTO_OFF_INSTRUCTION =
   "Photos are now switched off. You cannot see the person. If they ask what you can see, say the photo setting is off and that they can turn it on in Settings.";
 
@@ -520,8 +532,16 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     thinkingAbort = controller;
     inFlightDelegations.add(delegationId);
 
+    // The coach can hand a question over a moment before its words have arrived here.
+    if (!(userUtterance || recentTranscript).trim()) {
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
+      if (mine !== callGen || controller.signal.aborted) {
+        inFlightDelegations.delete(delegationId);
+        return;
+      }
+    }
     const question = (userUtterance || recentTranscript).trim().slice(-400);
-    // A photo leaves the device only when the setting is on and the person's own words ask the coach to look.
+    // A photo leaves the device only when the setting is on and the person's own words need the coach to look.
     const wantsPhoto = options.isSnapshotsAllowed() && PHOTO_QUESTION_RE.test(question);
     const imageDataUrl = wantsPhoto ? options.captureFrame() : null;
     const context = [
@@ -529,7 +549,9 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       options.isSnapshotsAllowed()
         ? imageDataUrl
           ? "One still photo is attached."
-          : "No photo is attached."
+          : wantsPhoto
+            ? "The camera picture could not be read just now, so no photo is attached."
+            : "No photo is attached."
         : "Photos are switched off, so you cannot see the person.",
     ]
       .filter(Boolean)
