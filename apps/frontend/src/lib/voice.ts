@@ -84,6 +84,8 @@ export interface VoiceController {
   setMicEnabled: (enabled: boolean) => void;
   /** Keeps the coach's audio silent on this device while something else is speaking. */
   holdOutput: (held: boolean) => void;
+  /** Keeps the coach's voice silent for as long as the person has sound switched off. */
+  silenceOutput: (silent: boolean) => void;
   /** Drops any question the thinking model is still working on. */
   cancelThinking: () => void;
 }
@@ -105,7 +107,9 @@ const COACHING_OPT_IN_INSTRUCTION =
 const COACHING_OPT_OUT_INSTRUCTION =
   "Proactive movement coaching is now turned off. Stay silent unless the user speaks to you directly, and do not give unsolicited exercise cues.";
 
-const PHOTO_QUESTION_RE = /\b(see|seeing|look|looking|looks|watch|watching|camera|photo|picture|visible|view)\b/i;
+// Only a plain request to look counts; a passing "I see" must never send a photo.
+const PHOTO_QUESTION_RE =
+  /\b(what (can|do|could) you see|(can|could|do) you see\b|see me\b|look at (me|my|this|how)|have a look|take a look|how (do|am) i (look|looking|stand|standing)|am i (in|standing|far|close|straight))/i;
 const USER_TURN_GAP_MS = 4000;
 
 const GUIDED_PHOTO_ON_INSTRUCTION =
@@ -219,6 +223,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
   const inFlightDelegations = new Set<string>();
   let thinkingAbort: AbortController | null = null;
   let outputHeld = false;
+  let outputSilenced = false;
   let userUtterance = "";
   let lastUserDeltaAt = 0;
   let coachSpokeSinceUser = false;
@@ -243,7 +248,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       muteSafetyTimer = null;
     }
     if (audioEl) {
-      audioEl.muted = muted || outputHeld;
+      audioEl.muted = muted || outputHeld || outputSilenced;
     }
     if (state.locallyMuted !== muted) {
       emit({ locallyMuted: muted });
@@ -442,7 +447,7 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
       pc = null;
     }
     if (audioEl) {
-      audioEl.muted = false;
+      audioEl.muted = outputSilenced;
       audioEl.pause();
       audioEl.srcObject = null;
     }
@@ -1044,7 +1049,11 @@ export function createVoiceController(options: VoiceControllerOptions): VoiceCon
     },
     holdOutput(held) {
       outputHeld = held;
-      if (audioEl) audioEl.muted = held || state.locallyMuted;
+      if (audioEl) audioEl.muted = held || state.locallyMuted || outputSilenced;
+    },
+    silenceOutput(silent) {
+      outputSilenced = silent;
+      if (audioEl) audioEl.muted = silent || outputHeld || state.locallyMuted;
     },
     cancelThinking() {
       thinkingAbort?.abort();

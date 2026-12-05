@@ -113,7 +113,7 @@ function setDoneLine(target: number): string {
 }
 
 function cameraLine(problem: CameraProblem): string {
-  if (problem === "blocked") return "The camera is blocked, so I can't see you. Allow the camera for this page, then press Try again.";
+  if (problem === "blocked") return "The camera is blocked, so I can't see you. Press the lock or camera symbol beside the web address and choose Allow. Then press Try again.";
   if (problem === "missing") return "I can't find a camera on this device. Plug one in, then press Try again.";
   if (problem === "busy") return "The camera stopped working. Close anything else that is using it, then press Try again.";
   if (problem === "unsupported") return "This browser can't use the camera here. Open the page in an up to date browser.";
@@ -147,8 +147,10 @@ export function reportsTrouble(text: string): boolean {
 const PAUSE_RE = /\b(pause|wait|hold on|one moment|give me a (minute|moment|second))\b/i;
 const RESUME_RE = /\b(continue|resume|carry on|go on|keep going|i'?m ready|ready)\b/i;
 const STOP_RE = /\b(stop|finish|i'?m done|that'?s enough|end (the |this )?session|quit)\b/i;
-const GOOD_RE = /\b(good|fine|great|easy|okay|ok|all right|alright|comfortable|not bad|well|lovely)\b/i;
+const GOOD_RE = /\b(good|fine|great|easy|okay|ok|all right|alright|comfortable|not bad|lovely)\b/i;
 const HARD_RE = /\b(hard|tired|tiring|tough|difficult|heavy|sore|stiff|ache|aching|achy|struggl\w*)\b/i;
+// "Not good" is an answer too, and it is not "good".
+const NOT_GOOD_RE = /\b(not|wasn'?t|isn'?t|didn'?t feel|doesn'?t feel)\s+(?:(?:very|so|that|too|really|all that|feeling)\s+)*(good|fine|great|easy|okay|ok|all right|alright|comfortable|lovely)\b/i;
 const YES_RE = /\b(yes|yeah|yep|another|again|one more|sure|more|let'?s go)\b/i;
 const NO_RE = /\b(no|nope|finish|done|enough|that'?s all|not today)\b/i;
 
@@ -233,7 +235,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     onCoachTranscript: (delta) => {
       // While a scripted line is being said the caption already shows it. Anything else the coach
       // says is its own answer to the person, so that becomes the caption.
-      if (view.speaking) return;
+      if (view.speaking || !active()) return;
       coachReply = (coachReply + delta).slice(-320);
       emit({ caption: coachReply.trim() });
     },
@@ -370,7 +372,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     hintSpoken = null;
     hintAt = 0;
     lostSaid = false;
-    emit({ step, awaitingAnswer: false, ...patch });
+    emit({ step, awaitingAnswer: false, heard: "", ...patch });
   }
 
   async function begin() {
@@ -380,6 +382,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     const settings = options.getSettings();
     cameraOk = false;
     voiceRetries = 0;
+    voice.silenceOutput(!settings.readAloud);
     repBase = lastRepCount;
     consumed = 0;
     lastUtterance = "";
@@ -435,7 +438,14 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       options.resetTracker();
       repBase = 0;
       lastRepCount = 0;
-      enterStep("framing", { paused: false, raises: 0 });
+      // Raises already counted stay counted, and a finished set is not done twice under one number.
+      const asked = view.step === "feedback" || view.step === "another";
+      enterStep("framing", {
+        paused: false,
+        raises: 0,
+        totalRaises: view.totalRaises + (view.step === "raising" ? view.raises : 0),
+        set: asked ? view.set + 1 : view.set,
+      });
       void narrator.say(LINES.intro);
     }
   }
@@ -506,7 +516,11 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
         options.resetTracker();
         repBase = 0;
         lastRepCount = 0;
-        enterStep("framing", { readyProgress: 0 });
+        enterStep("framing", {
+          readyProgress: 0,
+          raises: 0,
+          totalRaises: view.totalRaises + (view.step === "raising" ? view.raises : 0),
+        });
         hintSpoken = "not-visible";
         hintAt = now;
         void narrator.say(LINES.lostLong);
@@ -677,7 +691,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     problemSince = now;
     hintSpoken = null;
     lostSaid = false;
-    emit({ paused: false });
+    emit({ paused: false, awaitingAnswer: view.step === "feedback" || view.step === "another" });
     const line =
       view.step === "feedback"
         ? "Okay. How did that set feel?"
@@ -741,7 +755,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       return;
     }
     if (view.step === "feedback") {
-      const hard = HARD_RE.test(fresh);
+      const hard = HARD_RE.test(fresh) || NOT_GOOD_RE.test(fresh);
       const good = !hard && GOOD_RE.test(fresh);
       if (hard || good) {
         take();
@@ -782,6 +796,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       const settings = options.getSettings();
       voice.notifySnapshotOptIn(settings.allowPhoto);
       if (!settings.readAloud) narrator.hush();
+      voice.silenceOutput(!settings.readAloud);
       if (!active()) emit({ targetRaises: settings.raisesPerSet });
     },
     startMockVoice() {

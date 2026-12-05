@@ -885,7 +885,7 @@ h2 {
   animation: caption-in 0.45s var(--ease) both;
 }
 
-.caption:focus {
+.caption-live:focus {
   outline: none;
 }
 

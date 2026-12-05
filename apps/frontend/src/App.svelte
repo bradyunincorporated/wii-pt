@@ -234,6 +234,25 @@
   }
 
   const asking = $derived(view.awaitingAnswer && !view.paused);
+  const sendsPhoto = $derived(settings.talkWithCoach && settings.allowPhoto);
+
+  // The caption animates in for a new line, not for each word the coach adds to its own answer.
+  let previousCaption = "";
+  let captionSeq = 0;
+  const captionKey = $derived.by(() => {
+    const caption = view.caption;
+    if (!previousCaption || !caption.startsWith(previousCaption)) captionSeq += 1;
+    previousCaption = caption;
+    return captionSeq;
+  });
+
+  function afterPress() {
+    // The pressed button may be gone; keep keyboard focus on the words that follow.
+    void tick().then(() => {
+      if (!document.activeElement || document.activeElement === document.body) captionEl?.focus();
+    });
+  }
+
   const doneTitle = $derived(view.ended === "safety" ? "We've stopped." : view.ended === "finished" ? "All done for today." : "Session stopped.");
   // The closing line often opens with the same words as the heading.
   const doneLede = $derived(view.caption.startsWith(doneTitle) ? view.caption.slice(doneTitle.length).trim() : view.caption);
@@ -451,11 +470,6 @@
         {/if}
       </section>
 
-      <section class="plain">
-        <h2>For the care team</h2>
-        <p>The earlier measurement dashboard, with every visual and tracking control, is kept as the lab view.</p>
-        <a class="btn ghost" href="/?lab=1">Open the lab view</a>
-      </section>
     </main>
   </div>
 {:else if view.step === "home"}
@@ -487,8 +501,14 @@
         <button class="btn primary start" onclick={start}>Start</button>
         <p class="consent">
           {#if settings.talkWithCoach}
-            Start turns on your camera and microphone. The camera picture stays on this device. Your voice goes to the
-            talking coach so it can hear and answer you.
+            Start turns on your camera and microphone. Your voice goes to the talking coach so it can hear and answer
+            you.
+            {#if settings.allowPhoto}
+              The camera picture stays on this device, except one still photo each time you ask the coach what it can
+              see.
+            {:else}
+              The camera picture stays on this device.
+            {/if}
           {:else}
             Start turns on your camera. The picture stays on this device. The microphone is not used.
           {/if}
@@ -605,7 +625,7 @@
           </span>
           <span class="pill muted">
             <Icon name="shield" size={20} />
-            Picture stays on this device
+            {sendsPhoto ? "A photo is sent only when you ask" : "Picture stays on this device"}
           </span>
         </div>
 
@@ -653,9 +673,11 @@
       </header>
 
       <div class="say">
-        {#key view.caption}
-          <p class="caption" aria-live="polite" tabindex="-1" bind:this={captionEl}>{view.caption}</p>
-        {/key}
+        <div class="caption-live" aria-live="polite" tabindex="-1" bind:this={captionEl}>
+          {#key captionKey}
+            <p class="caption">{view.caption}</p>
+          {/key}
+        </div>
         <p class="status {status.tone}" class:empty={!status.text}>
           <span class="status-icon" class:pulse={status.tone === "listen"}><Icon name={status.icon} /></span>
           <span role="status">{status.text}</span>
@@ -668,11 +690,11 @@
       {#if view.awaitingAnswer && !view.paused}
         <div class="answers" role="group" aria-label={view.step === "feedback" ? "How did that feel?" : "One more set?"}>
           {#if view.step === "feedback"}
-            <button class="btn answer" onclick={() => session.answerFeeling("good")}>It felt good</button>
-            <button class="btn answer" onclick={() => session.answerFeeling("hard")}>It was hard</button>
+            <button class="btn answer" onclick={() => (session.answerFeeling("good"), afterPress())}>It felt good</button>
+            <button class="btn answer" onclick={() => (session.answerFeeling("hard"), afterPress())}>It was hard</button>
             <button class="btn answer hurt" onclick={() => session.answerFeeling("hurt")}>It hurt</button>
           {:else}
-            <button class="btn answer" onclick={() => session.answerAnother(true)}>One more set</button>
+            <button class="btn answer" onclick={() => (session.answerAnother(true), afterPress())}>One more set</button>
             <button class="btn answer" onclick={() => session.answerAnother(false)}>Finish for today</button>
           {/if}
         </div>
@@ -695,12 +717,12 @@
         {#if asking}
           <!-- Nothing is running to pause while a question is waiting. -->
         {:else if view.paused}
-          <button class="btn primary" onclick={() => session.resume()}>
+          <button class="btn primary" onclick={() => (session.resume(), afterPress())}>
             <Icon name="play" />
             Continue
           </button>
         {:else}
-          <button class="btn ghost" onclick={() => session.pause()} disabled={view.step === "starting" || view.cameraProblem !== null}>
+          <button class="btn ghost" onclick={() => (session.pause(), afterPress())} disabled={view.step === "starting" || view.cameraProblem !== null}>
             <Icon name="pause" />
             Pause
           </button>
