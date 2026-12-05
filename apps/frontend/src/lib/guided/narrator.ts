@@ -26,7 +26,7 @@ export interface Narrator {
   dispose: () => void;
 }
 
-const COACH_START_TIMEOUT_MS = 3500;
+const COACH_START_TIMEOUT_MS = 5000;
 const COACH_MAX_SPEAK_MS = 25_000;
 const DEVICE_START_TIMEOUT_MS = 2500;
 

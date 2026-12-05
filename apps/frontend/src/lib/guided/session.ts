@@ -279,6 +279,8 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     return `${where} ${view.paused ? "The session is paused. " : ""}${sight} The app counts raises itself and gives no score.`;
   }
 
+  let voiceDropped = false;
+
   function onVoiceChange(next: VoiceState) {
     const previous = voiceState;
     voiceState = next;
@@ -290,8 +292,13 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     if (next.phase === "live") {
       patch.voiceNotice = null;
       patch.canRetryVoice = false;
+    } else if (next.phase === "idle" && previous && previous.phase === "idle" && next.errorKind && active()) {
+      // The controller hangs up first and names the reason in a second update.
+      patch.voiceNotice = voiceNoticeFor(next.errorKind, voiceDropped);
+      patch.canRetryVoice = next.errorKind !== "unsupported" && next.errorKind !== "not-configured";
     } else if (next.phase === "idle" && previous && previous.phase !== "idle" && active()) {
       const dropped = previous.phase === "live";
+      voiceDropped = dropped;
       const kind = next.errorKind;
       patch.voiceNotice = voiceNoticeFor(kind, dropped);
       patch.canRetryVoice = kind === null || kind === "connection" || kind === "mic-blocked" || kind === "mic-missing";
@@ -476,6 +483,8 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       const progress = Math.round(frame.readyProgress * 20) / 20;
       if (progress !== view.readyProgress) emit({ readyProgress: progress });
       if (frame.ready) {
+        // Let the line being spoken finish; the person is already in place, so nothing is lost by waiting.
+        if (view.speaking && now - stepEnteredAt < 15_000) return;
         startRaising(true);
         return;
       }
