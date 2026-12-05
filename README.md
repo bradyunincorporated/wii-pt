@@ -2,6 +2,8 @@
 
 A voice-guided home exercise session for older adults: press Start, stand in view, and a spoken coach talks through standing side arm raises, counts them on the device with MediaPipe Pose Landmarker, asks how it felt and keeps a diary in the browser. The coach is an OpenAI `gpt-live-1.1` voice session that hands harder questions to `gpt-6.1-terra` through a narrow Node.js / Cloudflare Worker backend. The earlier measurement dashboard (mini-squat timing, coaching visuals, image upload) remains as the lab view at `/?lab=1`.
 
+> **Pitch Deck:** [View Slides on GitHub (PDF)](docs/pitch/wiipt-pitch-deck.pdf) · [Original Interactive HTML Deck](docs/pitch/wiipt-pitch-deck.html) *(download and open locally for animations and speaker notes)*
+
 See:
 - [docs/pose-landmarker.md](docs/pose-landmarker.md) for local pose tracking behaviour, asset sources and licences.
 - [docs/proactive-coaching.md](docs/proactive-coaching.md) for local mini-squat temporal coaching, consent tiers, caption-only mode, proactive voice events, and verification steps.
