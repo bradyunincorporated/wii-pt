@@ -10,6 +10,7 @@ import {
   type VoiceState,
 } from "../voice";
 import { SAFETY_STOP_KEYWORDS } from "../coaching-config";
+import { createCaptionTrack, type CaptionView } from "./captions";
 import { addDiaryEntry, type Feeling } from "./diary";
 import type { MovementFrame, ViewProblem } from "./movement";
 import { createNarrator, type NarratorChannel } from "./narrator";
@@ -18,10 +19,9 @@ export type SessionStep = "home" | "starting" | "framing" | "raising" | "feedbac
 export type CameraProblem = "blocked" | "missing" | "busy" | "unsupported" | "tracking";
 export type EndReason = "finished" | "stopped" | "safety";
 
-export interface SessionView {
+export interface SessionView extends CaptionView {
   step: SessionStep;
   paused: boolean;
-  caption: string;
   /** Who is saying the caption out loud right now, if anyone. */
   narration: NarratorChannel;
   speaking: boolean;
@@ -144,6 +144,14 @@ export function reportsTrouble(text: string): boolean {
   return false;
 }
 
+/** The end of what the person said, cut between words. */
+function heardTail(utterance: string): string {
+  const said = utterance.replace(/\s+/g, " ").trim();
+  if (said.length <= 120) return said;
+  const tail = said.slice(-120);
+  return `… ${tail.slice(tail.indexOf(" ") + 1)}`;
+}
+
 const PAUSE_RE = /\b(pause|wait|hold on|one moment|give me a (minute|moment|second))\b/i;
 const RESUME_RE = /\b(continue|resume|carry on|go on|keep going|i'?m ready|ready)\b/i;
 const STOP_RE = /\b(stop|finish|i'?m done|that'?s enough|end (the |this )?session|quit)\b/i;
@@ -168,6 +176,9 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     step: "home",
     paused: false,
     caption: "",
+    captionId: 0,
+    captionStreamed: false,
+    captionSaid: [],
     narration: "captions",
     speaking: false,
     voice: "off",
@@ -212,13 +223,14 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
   let answerPrompted = false;
   let consumed = 0;
   let lastUtterance = "";
-  let coachReply = "";
   let ticker: number | null = null;
 
   function emit(patch: Partial<SessionView>) {
     view = { ...view, ...patch };
     if (!disposed) options.onChange(view);
   }
+
+  const captions = createCaptionTrack((caption) => emit(caption));
 
   const active = () => view.step !== "home" && view.step !== "done";
   const isLive = () => voiceState?.phase === "live";
@@ -230,24 +242,27 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     isCoachingAllowed: () => true,
     getThinkingContext: thinkingContext,
     onUserTranscript: (_delta, info) => {
-      if (info.trusted) hear(info.utterance);
+      if (!info.trusted) return;
+      captions.userSpoke(true);
+      hear(info.utterance);
     },
     onCoachTranscript: (delta) => {
-      // While a scripted line is being said the caption already shows it. Anything else the coach
-      // says is its own answer to the person, so that becomes the caption.
-      if (view.speaking || !active()) return;
-      coachReply = (coachReply + delta).slice(-320);
-      emit({ caption: coachReply.trim() });
+      // The caption already shows a scripted line while the coach says it. Anything else the coach
+      // says is its own answer to the person, and the caption track gathers that into one turn.
+      if (active()) captions.coachDelta(delta);
     },
     onCoachAudioStart: () => {
+      captions.coachAudio(true);
       narrator.notifyCoachAudio(true);
     },
     onCoachAudioEnd: () => {
-      coachReply = "";
+      captions.coachAudio(false);
       narrator.notifyCoachAudio(false);
     },
     onUserSpeechChange: (speaking) => {
-      if (speaking) lastActivityAt = performance.now();
+      if (!speaking) return;
+      lastActivityAt = performance.now();
+      captions.userSpoke(false);
     },
     onChange: onVoiceChange,
   });
@@ -257,10 +272,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     isLive,
     isCoachAudible: () => Boolean(voiceState?.coachAudible) && !voiceState?.locallyMuted,
     isReadAloud: () => options.getSettings().readAloud,
-    onCaption: (caption) => {
-      coachReply = "";
-      emit({ caption });
-    },
+    onCaption: (caption) => captions.script(caption, isLive() && options.getSettings().readAloud),
     onChannel: (narration) => emit({ narration }),
     onSpeakingChange: (speaking) => emit({ speaking }),
   });
@@ -389,7 +401,6 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     emit({
       step: "starting",
       paused: false,
-      caption: "Getting ready…",
       speaking: false,
       voiceNotice: null,
       canRetryVoice: false,
@@ -406,6 +417,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       ended: null,
       saved: null,
     });
+    captions.script("Getting ready…", false);
     startTicker();
 
     const voiceSettled = settings.talkWithCoach
@@ -713,7 +725,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     if (!utterance.startsWith(lastUtterance)) consumed = 0;
     lastUtterance = utterance;
     if (!active()) return;
-    emit({ heard: utterance.trim().slice(-120) });
+    emit({ heard: heardTail(utterance) });
     const fresh = utterance.slice(consumed);
     if (!fresh.trim()) return;
     const take = () => {
@@ -770,7 +782,8 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     voice.endCall(null);
     stopTicker();
     if (active()) options.stopCamera();
-    emit({ step: "home", paused: false, awaitingAnswer: false, caption: "", cameraProblem: null, voiceNotice: null, heard: "" });
+    captions.clear();
+    emit({ step: "home", paused: false, awaitingAnswer: false, cameraProblem: null, voiceNotice: null, heard: "" });
   }
 
   return {
@@ -808,6 +821,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
       flow += 1;
       stopTicker();
       narrator.dispose();
+      captions.dispose();
       voice.endCall(null);
     },
   };

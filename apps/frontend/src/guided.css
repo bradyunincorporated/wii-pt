@@ -871,30 +871,52 @@ h2 {
 .say {
   display: grid;
   flex: 1;
-  align-content: center;
+  /* The status line holds its place: the caption grows upwards from it, what was heard sits below. */
+  grid-template-rows: minmax(auto, 1.3fr) auto minmax(3.4rem, 0.7fr);
   gap: 1.1rem;
-  min-height: 9rem;
+}
+
+.caption-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 3.6em;
+  padding-bottom: 0.08em;
+  font-size: clamp(1.7rem, 2.9vw, 2.6rem);
+}
+
+/* A long answer rolls up under a soft edge so its newest words stay where the eye already is. */
+.caption-view.streamed {
+  align-self: end;
+  height: 100%;
+  max-height: 7.1em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent, #000 1.3em);
+}
+
+.caption-view.streamed .caption {
+  position: absolute;
+  right: 0;
+  bottom: 0.08em;
+  left: 0;
+}
+
+.caption-view:focus {
+  outline: none;
 }
 
 .caption {
-  font-size: clamp(1.7rem, 2.9vw, 2.6rem);
   font-weight: 800;
   line-height: 1.16;
   letter-spacing: -0.03em;
   text-wrap: pretty;
-  animation: caption-in 0.45s var(--ease) both;
+  overflow-wrap: anywhere;
 }
 
-.caption-live:focus {
-  outline: none;
-}
-
-@keyframes caption-in {
-  from {
-    opacity: 0;
-    filter: blur(6px);
-    transform: translateY(0.5rem);
-  }
+/* When steps change quickly only the line that was just read is seen leaving. */
+.caption-view > .caption:not(:nth-last-child(-n + 2)) {
+  visibility: hidden;
 }
 
 .status {
@@ -958,6 +980,7 @@ h2 {
 .heard {
   color: var(--tx);
   font-size: 1.1rem;
+  overflow-wrap: anywhere;
 }
 
 .heard span {
@@ -1073,11 +1096,16 @@ h2 {
   }
 
   .say {
-    min-height: 6rem;
+    grid-template-rows: minmax(auto, 1fr) auto minmax(1.7rem, auto);
+    gap: 0.8rem;
   }
 
-  .caption {
+  .caption-view {
     font-size: clamp(1.5rem, 6.4vw, 2.1rem);
+  }
+
+  .caption-view.streamed {
+    height: 4.8em;
   }
 
   .pill.muted {
@@ -1102,7 +1130,6 @@ h2 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .caption,
   .spinner,
   .status-icon.pulse::after {
     animation: none;

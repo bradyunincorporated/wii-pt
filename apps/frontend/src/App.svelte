@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { cubicOut, expoOut } from "svelte/easing";
   import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
   import Icon, { type IconName } from "./components/guided/Icon.svelte";
   import { createPoseCamera } from "./lib/guided/camera";
@@ -236,15 +237,29 @@
   const asking = $derived(view.awaitingAnswer && !view.paused);
   const sendsPhoto = $derived(settings.talkWithCoach && settings.allowPhoto);
 
-  // The caption animates in for a new line, not for each word the coach adds to its own answer.
-  let previousCaption = "";
-  let captionSeq = 0;
-  const captionKey = $derived.by(() => {
-    const caption = view.caption;
-    if (!previousCaption || !caption.startsWith(previousCaption)) captionSeq += 1;
-    previousCaption = caption;
-    return captionSeq;
-  });
+  // A turn that is finished with scrolls up and fades away as the next one arrives. Words added to
+  // the turn being read never move it.
+  const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function captionIn(_node: Element) {
+    if (calm()) return { duration: 0 };
+    return {
+      delay: 160,
+      duration: 460,
+      easing: expoOut,
+      css: (t: number, u: number) => `opacity:${t};transform:translateY(${u * 0.5}em)`,
+    };
+  }
+
+  function captionOut(_node: Element) {
+    const still = calm();
+    return {
+      duration: still ? 0 : 520,
+      easing: cubicOut,
+      css: (t: number, u: number) =>
+        `position:absolute;right:0;bottom:0;left:0;opacity:${t * t};transform:translateY(${still ? 0 : u * -1.7}em)`,
+    };
+  }
 
   function afterPress() {
     // The pressed button may be gone; keep keyboard focus on the words that follow.
@@ -673,18 +688,26 @@
       </header>
 
       <div class="say">
-        <div class="caption-live" aria-live="polite" tabindex="-1" bind:this={captionEl}>
-          {#key captionKey}
-            <p class="caption">{view.caption}</p>
+        <div class="caption-view" class:streamed={view.captionStreamed} tabindex="-1" bind:this={captionEl}>
+          {#key view.captionId}
+            <p class="caption" in:captionIn out:captionOut>{view.caption}</p>
           {/key}
+        </div>
+        <!-- A screen reader hears whole sentences, once each, not every word as it arrives. -->
+        <div class="sr" aria-live="polite">
+          {#each view.captionSaid as sentence, index (`${view.captionId}:${index}`)}
+            <span>{sentence} </span>
+          {/each}
         </div>
         <p class="status {status.tone}" class:empty={!status.text}>
           <span class="status-icon" class:pulse={status.tone === "listen"}><Icon name={status.icon} /></span>
           <span role="status">{status.text}</span>
         </p>
-        {#if live && view.heard && (view.hearing || view.awaitingAnswer)}
-          <p class="heard"><span>You said</span> “{view.heard}”</p>
-        {/if}
+        <div class="heard-slot">
+          {#if live && view.heard && (view.hearing || view.awaitingAnswer)}
+            <p class="heard"><span>You said</span> “{view.heard}”</p>
+          {/if}
+        </div>
       </div>
 
       {#if view.awaitingAnswer && !view.paused}
