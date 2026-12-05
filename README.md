@@ -1,12 +1,14 @@
 # wii-pt
 
-A Svelte page that runs MediaPipe Pose Landmarker on a live camera view or an uploaded image, times front-facing standing mini-squat reps locally in the browser with on-screen captions and rep-to-rep comparisons, offers three independently togglable local coaching visuals (3D coach avatar, spatial target arcs, and illustrative target muscle guide), and optionally connects to an OpenAI `gpt-live-1.1` voice session through a narrow Node.js / Cloudflare Worker backend.
+A voice-guided home exercise session for older adults: press Start, stand in view, and a spoken coach talks through standing side arm raises, counts them on the device with MediaPipe Pose Landmarker, asks how it felt and keeps a diary in the browser. The coach is an OpenAI `gpt-live-1.1` voice session that hands harder questions to `gpt-6.1-terra` through a narrow Node.js / Cloudflare Worker backend. The earlier measurement dashboard (mini-squat timing, coaching visuals, image upload) remains as the lab view at `/?lab=1`.
 
 See:
 - [docs/pose-landmarker.md](docs/pose-landmarker.md) for local pose tracking behaviour, asset sources and licences.
 - [docs/proactive-coaching.md](docs/proactive-coaching.md) for local mini-squat temporal coaching, consent tiers, caption-only mode, proactive voice events, and verification steps.
 - [docs/coaching-visuals.md](docs/coaching-visuals.md) for the three independently togglable 3D coach, spatial target arc, and illustrative target muscle visuals and their code/asset licences.
 - [docs/gpt-live-call-button-plan.md](docs/gpt-live-call-button-plan.md) for the WebRTC voice call and opt-in single-frame snapshot endpoints.
+- [docs/guided-session.md](docs/guided-session.md) for the voice-guided participant session, its tracker seam and recovery behaviour.
+- [docs/voice-thinking.md](docs/voice-thinking.md) for the live voice to thinking model path, the fast setting, entitlement and cost.
 - [docs/hosting.md](docs/hosting.md) for Cloudflare Worker PIN gate and runtime secrets.
 
 Use Node.js 22.12 or later. From the repository root:

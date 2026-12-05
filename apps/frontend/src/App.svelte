@@ -3,6 +3,7 @@
   import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
   import Icon, { type IconName } from "./components/guided/Icon.svelte";
   import { createPoseCamera } from "./lib/guided/camera";
+  import { drawPose } from "./lib/pose";
   import { clearDiary, dayStreak, loadDiary, type DiaryEntry, type Feeling } from "./lib/guided/diary";
   import { fromSideArmRaise } from "./lib/guided/movement";
   import {
@@ -321,6 +322,11 @@
         cameraReady: () => session.cameraReady(),
         cameraFail: (problem: CameraProblem) => session.cameraFailed(problem),
         feed(landmarks: NormalizedLandmark[] | null, timestampMs: number) {
+          if (canvas) {
+            canvas.width = 1280;
+            canvas.height = 720;
+            drawPose(canvas, settings.showOutline ? landmarks : null);
+          }
           feedPose(landmarks, timestampMs, 1280, 720);
         },
         startMockVoice() {

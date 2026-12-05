@@ -209,7 +209,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
   let answerPromptAt = 0;
   let answerPrompted = false;
   let consumed = 0;
-  let lastUtteranceLength = 0;
+  let lastUtterance = "";
   let coachReply = "";
   let ticker: number | null = null;
 
@@ -382,7 +382,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     voiceRetries = 0;
     repBase = lastRepCount;
     consumed = 0;
-    lastUtteranceLength = 0;
+    lastUtterance = "";
     emit({
       step: "starting",
       paused: false,
@@ -565,7 +565,7 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
     flow += 1;
     emit({ totalRaises: view.totalRaises + view.raises });
     enterStep("feedback", { awaitingAnswer: true });
-    consumed = lastUtteranceLength;
+    consumed = lastUtterance.length;
     void narrator.say(setDoneLine(view.targetRaises)).then(() => {
       answerPromptAt = performance.now();
     });
@@ -695,8 +695,9 @@ export function createGuidedSession(options: SessionOptions): GuidedSession {
   }
 
   function hear(utterance: string) {
-    if (utterance.length < lastUtteranceLength) consumed = 0;
-    lastUtteranceLength = utterance.length;
+    // A new utterance does not continue the last one, however long it is.
+    if (!utterance.startsWith(lastUtterance)) consumed = 0;
+    lastUtterance = utterance;
     if (!active()) return;
     emit({ heard: utterance.trim().slice(-120) });
     const fresh = utterance.slice(consumed);
