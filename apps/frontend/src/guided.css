@@ -244,56 +244,54 @@ h2 {
 
 /* Home */
 
+/* Home is one screen: the page never scrolls, and a long diary scrolls inside its own list. */
+.page.fit {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-bottom: 1.25rem;
+  overflow: hidden;
+}
+
+.fit .top {
+  flex: none;
+  width: 100%;
+}
+
 .home {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: clamp(2.5rem, 7vh, 4.5rem);
+  flex: 1;
+  grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: clamp(1.5rem, 5vw, 4rem);
+  width: 100%;
   max-width: 66rem;
-  margin: clamp(1.25rem, 6vh, 4rem) auto 0;
+  min-height: 0;
+  margin: clamp(1rem, 5vh, 3.5rem) auto 0;
 }
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
-  grid-template-areas:
-    "title figure"
-    "plan figure"
-    "start figure"
-    "shares figure";
-  column-gap: clamp(1.5rem, 5vw, 4rem);
-  align-items: start;
+  align-content: start;
 }
 
 .hero h1 {
-  grid-area: title;
-  font-size: clamp(2.6rem, 7.4vw, 5.5rem);
+  font-size: clamp(3.4rem, 13vh, 6rem);
   line-height: 0.95;
   letter-spacing: -0.04em;
 }
 
-.plan {
-  grid-area: plan;
-  margin-top: 0.9rem;
-  color: var(--mu);
-  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-}
-
 .hero .start {
-  grid-area: start;
-  min-height: 5rem;
-  margin-top: clamp(1.5rem, 4vh, 2.5rem);
+  min-height: clamp(4rem, 11vh, 5rem);
+  margin-top: clamp(1rem, 4vh, 2.5rem);
   border-radius: 14px;
   font-size: 1.8rem;
 }
 
 .shares {
   display: grid;
-  grid-area: shares;
   gap: 0.6rem;
-  margin-top: 1.5rem;
+  margin-top: clamp(0.9rem, 3vh, 1.5rem);
 }
 
 .shares p {
@@ -325,93 +323,25 @@ h2 {
   color: var(--mu);
 }
 
-/* The exercise itself, drawn: arms travel from the sides to shoulder height and back. */
-.figure {
-  grid-area: figure;
-  align-self: end;
-  justify-self: end;
-  width: min(100%, 25rem);
-  height: auto;
-}
-
-.figure .body {
-  stroke: var(--tx);
-  stroke-width: 13;
-}
-
-.figure .arm {
-  stroke: var(--ac);
-  stroke-width: 13;
-  transform-box: view-box;
-}
-
-.figure .arm.left {
-  transform: rotate(90deg);
-  transform-origin: 150px 112px;
-}
-
-.figure .arm.right {
-  transform: rotate(-90deg);
-  transform-origin: 210px 112px;
-}
-
-.figure .path {
-  stroke: var(--line-strong);
-  stroke-width: 3;
-  stroke-dasharray: 1 11;
-}
-
-.figure .floor {
-  stroke: var(--line-strong);
-  stroke-width: 3;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .figure .arm.left {
-    animation: raise-left 7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  }
-
-  .figure .arm.right {
-    animation: raise-right 7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  }
-}
-
-@keyframes raise-left {
-  0%,
-  10%,
-  100% {
-    transform: rotate(7deg);
-  }
-  45%,
-  65% {
-    transform: rotate(90deg);
-  }
-}
-
-@keyframes raise-right {
-  0%,
-  10%,
-  100% {
-    transform: rotate(-7deg);
-  }
-  45%,
-  65% {
-    transform: rotate(-90deg);
-  }
-}
-
 .diary {
   display: grid;
-  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
-  gap: 1.25rem clamp(1.5rem, 5vw, 4rem);
-  padding-top: 1.5rem;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 1rem;
+  min-height: 0;
+  padding-top: 1.25rem;
   border-top: 2px solid var(--tx);
+  overflow: hidden;
 }
 
 .diary header {
   display: grid;
-  align-content: start;
-  gap: 0.35rem;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0.1rem 1rem;
+}
+
+.kept {
+  grid-column: 1 / -1;
 }
 
 .diary h2 {
@@ -434,8 +364,9 @@ h2 {
 
 .log {
   display: grid;
-  gap: 1.25rem;
-  justify-items: start;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 1rem;
+  min-height: 0;
 }
 
 .week {
@@ -499,23 +430,27 @@ h2 {
 }
 
 .entries {
-  display: grid;
-  width: 100%;
+  align-self: start;
+  max-height: 100%;
+  border-top: 1px solid var(--line-strong);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.entries:focus-visible {
+  outline-offset: -3px;
 }
 
 .entries li {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.15rem 1.25rem;
   align-items: baseline;
-  padding: 0.8rem 0;
+  padding: 0.7rem 0;
   border-bottom: 1px solid var(--line-strong);
   color: var(--mu);
   font-variant-numeric: tabular-nums;
-}
-
-.entries li:first-child {
-  border-top: 1px solid var(--line-strong);
 }
 
 .entries strong,
@@ -528,14 +463,17 @@ h2 {
   font-weight: 700;
 }
 
-.entries .how {
+.entries .what {
   text-align: right;
+}
+
+.entries .how {
+  grid-column: 1 / -1;
 }
 
 .entries .flag {
   display: inline-flex;
   align-items: flex-start;
-  justify-content: flex-end;
   gap: 0.4rem;
   color: var(--warn);
 }
@@ -545,48 +483,69 @@ h2 {
   margin-top: 0.15rem;
 }
 
-@media (max-width: 760px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "title figure"
-      "plan plan"
-      "start start"
-      "shares shares";
-    column-gap: 0.75rem;
+@media (max-width: 860px) {
+  .home {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: clamp(1rem, 3.5vh, 2.5rem);
+    margin-top: clamp(0.5rem, 2.5vh, 2rem);
   }
 
   .hero h1 {
-    font-size: clamp(2.3rem, 11.5vw, 3.6rem);
+    font-size: clamp(2.8rem, 9vh, 4.5rem);
   }
 
-  .figure {
-    align-self: center;
-    width: clamp(6.5rem, 31vw, 10rem);
-  }
-
+  /* Label and sentence run together so the disclosure stays short. */
   .shares dl div {
-    grid-template-columns: 8.25rem minmax(0, 1fr);
+    display: block;
+    padding: 0.45rem 0;
+  }
+
+  .shares dt {
+    display: inline-flex;
+    margin-right: 0.4rem;
+    vertical-align: bottom;
+  }
+
+  .shares dd {
+    display: inline;
   }
 
   .diary {
-    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+    padding-top: 0.75rem;
+  }
+
+  .diary header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.9rem;
+  }
+
+  .diary h2 {
+    font-size: 1.5rem;
+  }
+
+  /* On a small screen the week and the list scroll together, so neither is squeezed out. */
+  .log {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .entries {
+    max-height: none;
+    margin-top: 0.75rem;
+    overflow: visible;
   }
 
   .week {
     gap: 0.15rem;
   }
 
-  .diary header {
-    grid-template-columns: 1fr auto;
-    align-items: baseline;
-  }
-
-  .kept {
-    grid-column: 1 / -1;
-  }
-
   .week li {
+    padding: 0.3rem 0 0.15rem;
     border-radius: 8px;
     font-size: 0.8rem;
     letter-spacing: -0.02em;
@@ -595,22 +554,56 @@ h2 {
   .week strong {
     font-size: 1.25rem;
   }
+}
 
-  .entries li {
-    grid-template-columns: minmax(0, 1fr) auto;
+/* Too short to hold even Start and the disclosure: let the page scroll rather than cut them off. */
+/* A short phone: the whole diary scrolls under the Start block. */
+@media (max-width: 860px) and (max-height: 700px) {
+  .home {
+    gap: 0.75rem;
+    margin-top: 0;
   }
 
-  .entries .how {
-    grid-column: 1 / -1;
-    text-align: left;
+  .hero h1 {
+    font-size: 2.6rem;
   }
 
-  .entries .what {
-    text-align: right;
+  .hero .start {
+    min-height: 3.6rem;
+    margin-top: 0.6rem;
   }
 
-  .entries .flag {
-    justify-content: flex-start;
+  .shares {
+    gap: 0.4rem;
+    margin-top: 0.7rem;
+  }
+
+  .shares dl div {
+    padding: 0.3rem 0;
+  }
+
+  .diary {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .log {
+    margin-top: 0.6rem;
+    overflow: visible;
+  }
+}
+
+@media (max-height: 560px) {
+  .page.fit {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .entries {
+    max-height: 60dvh;
   }
 }
 

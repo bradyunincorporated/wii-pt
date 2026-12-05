@@ -229,9 +229,6 @@
     });
   });
   const DAY_WORDS = { done: "session finished", stopped: "session stopped early", none: "no session" };
-  const ENTRIES_SHOWN = 5;
-  let showAllEntries = $state(false);
-  const entries = $derived(showAllEntries ? diary : diary.slice(0, ENTRIES_SHOWN));
 
   function entryDate(entry: DiaryEntry): string {
     return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(entry.at));
@@ -471,7 +468,7 @@
     </main>
   </div>
 {:else if view.step === "home"}
-  <div class="page">
+  <div class="page fit">
     <header class="top">
       <span class="wordmark" aria-label="wiipt">wii<b>pt</b></span>
       <button class="btn quiet" onclick={() => openSettings(true)}>
@@ -481,16 +478,7 @@
     </header>
     <main class="home">
       <section class="hero" aria-labelledby="today-title">
-        <h1 id="today-title" tabindex="-1" bind:this={headingEl}>Side arm raises</h1>
-        <p class="plan">Standing, {settings.raisesPerSet} slow raises</p>
-        <svg class="figure" viewBox="0 0 360 380" fill="none" stroke-linecap="round" aria-hidden="true" focusable="false">
-          <path class="floor" d="M70 364h220" />
-          <path class="path" d="M150 216A104 104 0 0 1 46 112M210 216A104 104 0 0 0 314 112" />
-          <path class="body" d="M180 80v150M150 112h60M180 230l-24 122M180 230l24 122" />
-          <circle class="body" cx="180" cy="52" r="26" />
-          <path class="arm left" d="M150 112v104" />
-          <path class="arm right" d="M210 112v104" />
-        </svg>
+        <h1 id="today-title" tabindex="-1" bind:this={headingEl}>WPT</h1>
         <button class="btn primary start" onclick={start}>Start</button>
         <div class="shares">
           <p>Start turns on your camera{settings.talkWithCoach ? " and microphone" : ""}.</p>
@@ -531,8 +519,9 @@
           {#if diary.length === 0}
             <p class="empty">No sessions yet.</p>
           {:else}
-            <ul class="entries">
-              {#each entries as entry (entry.id)}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <ul class="entries" tabindex="0" aria-label="Past sessions">
+              {#each diary as entry (entry.id)}
                 <li>
                   <span class="when"><strong>{entryDate(entry)}</strong> {entryTime(entry)}</span>
                   <span class="what">{entrySummary(entry)}</span>
@@ -546,11 +535,6 @@
                 </li>
               {/each}
             </ul>
-            {#if diary.length > ENTRIES_SHOWN}
-              <button class="btn ghost small" aria-expanded={showAllEntries} onclick={() => (showAllEntries = !showAllEntries)}>
-                {showAllEntries ? "Show fewer" : `Show all ${diary.length} sessions`}
-              </button>
-            {/if}
           {/if}
         </div>
       </section>
