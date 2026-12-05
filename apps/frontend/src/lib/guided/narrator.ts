@@ -1,10 +1,10 @@
-// One narrator at a time. A line is always shown as a caption; it is spoken by the live coach when a
-// call is connected, otherwise by this device's own speech voice, otherwise not at all (and says so).
-// A newer line replaces an older one, so two voices never talk over each other.
+// One voice only: the live coach. A line is always shown as a caption and is spoken by the coach when a
+// call is connected. When it is not, the words stay on screen for reading time and nothing else speaks
+// in the coach's place. A newer line replaces an older one, so lines never talk over each other.
 
 import type { VoiceController } from "../voice";
 
-export type NarratorChannel = "coach" | "device" | "captions";
+export type NarratorChannel = "coach" | "captions";
 
 export interface NarratorOptions {
   voice: VoiceController;
@@ -16,19 +16,29 @@ export interface NarratorOptions {
   onSpeakingChange: (speaking: boolean) => void;
 }
 
+export interface SayOptions {
+  /**
+   * A passing remark about something that just happened. It is only worth saying straight away, so it
+   * is withdrawn if the coach has not begun it in time, and it is never shown for reading instead.
+   */
+  passing?: boolean;
+}
+
 export interface Narrator {
-  /** Resolves when the line has been said (or shown long enough to read), or false if it was replaced. */
-  say: (text: string) => Promise<boolean>;
+  /** Resolves true when the line has been said (or shown long enough to read), false if replaced or dropped. */
+  say: (text: string, options?: SayOptions) => Promise<boolean>;
   /** Stops whatever is being said now. */
   hush: () => void;
+  /** Drops a passing remark the coach has not finished, because the person has started to talk. */
+  yieldToPerson: () => void;
   /** Called by the session when the coach's audio starts or stops. */
   notifyCoachAudio: (audible: boolean) => void;
   dispose: () => void;
 }
 
-const COACH_START_TIMEOUT_MS = 5000;
+const COACH_START_TIMEOUT_MS = 7000;
+const PASSING_START_TIMEOUT_MS = 2500;
 const COACH_MAX_SPEAK_MS = 25_000;
-const DEVICE_START_TIMEOUT_MS = 2500;
 
 function readingTimeMs(text: string): number {
   return Math.min(12_000, 1400 + text.length * 55);
@@ -37,7 +47,9 @@ function readingTimeMs(text: string): number {
 export function createNarrator(options: NarratorOptions): Narrator {
   let gen = 0;
   let coachWaiter: ((audible: boolean) => void) | null = null;
-  let deviceVoiceBroken = typeof window === "undefined" || !("speechSynthesis" in window);
+  // A line handed to the coach that it has not begun to say yet.
+  let unspoken = false;
+  let passingNow = false;
   let disposed = false;
   const timers = new Set<number>();
 
@@ -49,17 +61,6 @@ export function createNarrator(options: NarratorOptions): Narrator {
       }, ms);
       timers.add(id);
     });
-  }
-
-  function stopDeviceVoice() {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Nothing to stop.
-      }
-    }
-    options.voice.holdOutput(false);
   }
 
   function nextCoachAudio(want: boolean, timeoutMs: number): Promise<boolean> {
@@ -82,94 +83,55 @@ export function createNarrator(options: NarratorOptions): Narrator {
     });
   }
 
-  async function sayWithCoach(text: string, mine: number): Promise<"said" | "silent" | "replaced"> {
+  /** Withdraws anything the coach is saying or still about to say, so an old line is never heard late. */
+  function withdraw() {
+    if (options.isLive() && (unspoken || options.isCoachAudible())) options.voice.cutCoachPlayback();
+    unspoken = false;
+  }
+
+  async function sayWithCoach(text: string, mine: number, startTimeoutMs: number): Promise<"said" | "silent" | "replaced"> {
     if (!options.voice.sendCommentary(text)) return "silent";
-    const started = await nextCoachAudio(true, COACH_START_TIMEOUT_MS);
+    unspoken = true;
+    const started = await nextCoachAudio(true, startTimeoutMs);
     if (mine !== gen) return "replaced";
-    if (!started) return "silent";
+    if (!started) {
+      // Too late to be useful: make sure it is not spoken after the session has moved on.
+      withdraw();
+      return "silent";
+    }
+    unspoken = false;
     await nextCoachAudio(false, COACH_MAX_SPEAK_MS);
     return mine === gen ? "said" : "replaced";
   }
 
-  function sayWithDevice(text: string, mine: number): Promise<"said" | "silent" | "replaced"> {
-    if (deviceVoiceBroken) return Promise.resolve("silent");
-    return new Promise((resolve) => {
-      let started = false;
-      let settled = false;
-      const finish = (result: "said" | "silent" | "replaced") => {
-        if (settled) return;
-        settled = true;
-        resolve(mine === gen ? result : "replaced");
-      };
-      try {
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.rate = 0.92;
-        utterance.lang = "en";
-        utterance.onstart = () => {
-          started = true;
-        };
-        utterance.onend = () => finish(started ? "said" : "silent");
-        utterance.onerror = () => {
-          // Being cut off by a newer line is not a broken voice.
-          if (mine === gen && !started) deviceVoiceBroken = true;
-          finish("silent");
-        };
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
-        void wait(DEVICE_START_TIMEOUT_MS).then(() => {
-          if (settled || started) return;
-          // The browser accepted the line but never began to speak it: treat this device as silent.
-          if (mine === gen) {
-            deviceVoiceBroken = true;
-            try {
-              window.speechSynthesis.cancel();
-            } catch {
-              // Nothing to stop.
-            }
-          }
-          finish("silent");
-        });
-        void wait(readingTimeMs(text) * 2 + 4000).then(() => finish(started ? "said" : "silent"));
-      } catch {
-        deviceVoiceBroken = true;
-        finish("silent");
-      }
-    });
-  }
-
-  async function say(text: string): Promise<boolean> {
+  async function say(text: string, sayOptions: SayOptions = {}): Promise<boolean> {
     if (disposed) return false;
+    const coachCanSay = options.isReadAloud() && options.isLive();
+    if (sayOptions.passing && !coachCanSay) return false;
     gen += 1;
     const mine = gen;
-    stopDeviceVoice();
-    if (options.isLive() && options.isCoachAudible()) options.voice.cutCoachPlayback();
+    withdraw();
+    passingNow = Boolean(sayOptions.passing);
     options.onCaption(text);
     options.onSpeakingChange(true);
 
     let result: "said" | "silent" | "replaced" = "silent";
-    if (options.isReadAloud()) {
-      if (options.isLive()) {
-        options.onChannel("coach");
-        result = await sayWithCoach(text, mine);
-        if (result === "silent" && mine === gen) {
-          // The coach did not start speaking. Keep its audio shut while this device reads the line instead.
-          options.voice.cutCoachPlayback();
-          options.voice.holdOutput(true);
-          options.onChannel(deviceVoiceBroken ? "captions" : "device");
-          result = await sayWithDevice(text, mine);
-          if (mine === gen) options.voice.holdOutput(false);
-        }
-      } else {
-        options.onChannel(deviceVoiceBroken ? "captions" : "device");
-        result = await sayWithDevice(text, mine);
-      }
+    if (coachCanSay) {
+      options.onChannel("coach");
+      result = await sayWithCoach(text, mine, sayOptions.passing ? PASSING_START_TIMEOUT_MS : COACH_START_TIMEOUT_MS);
     }
     if (mine !== gen) return false;
     if (result === "silent") {
       options.onChannel("captions");
+      if (sayOptions.passing) {
+        passingNow = false;
+        options.onSpeakingChange(false);
+        return false;
+      }
       await wait(readingTimeMs(text));
       if (mine !== gen) return false;
     }
+    passingNow = false;
     options.onSpeakingChange(false);
     return true;
   }
@@ -177,9 +139,16 @@ export function createNarrator(options: NarratorOptions): Narrator {
   return {
     say,
     hush() {
+      passingNow = false;
       gen += 1;
-      stopDeviceVoice();
-      if (options.isLive() && options.isCoachAudible()) options.voice.cutCoachPlayback();
+      withdraw();
+      options.onSpeakingChange(false);
+    },
+    yieldToPerson() {
+      if (!passingNow) return;
+      passingNow = false;
+      gen += 1;
+      withdraw();
       options.onSpeakingChange(false);
     },
     notifyCoachAudio(audible) {
@@ -188,7 +157,6 @@ export function createNarrator(options: NarratorOptions): Narrator {
     dispose() {
       disposed = true;
       gen += 1;
-      stopDeviceVoice();
       for (const id of timers) window.clearTimeout(id);
       timers.clear();
     },
