@@ -17,7 +17,7 @@ Unresolved: the mockup's Plan, Shop, reminders, named therapist and 0 to 10 pain
 
 THESIS: The owner's wiipt mockup, reduced to what a grandparent needs: one Start, then a coach that talks. It refuses the mockup's own dashboard tendencies (tabs, toggles, tiles of numbers) wherever they ask the participant to operate something.
 
-OWN-WORLD: The mockup's night-green world. Ground #020a06 with a green glow from the top right, surfaces #07140d and #0c2016, hairlines #133524, mint-white text #e9fff3, sage secondary #7da792, signal green #2dff8a for the one primary action and "I can see you", amber #ffb21f only for pain and warnings. Bricolage Grotesque, extrabold tight headings, "wii" plus green "pt" wordmark, 18 to 24px rounded bordered cards, solid green primary button with dark ink text.
+OWN-WORLD: The mockup's green world on a white ground (the owner asked for white instead of black). Ground #ffffff, surfaces #f3f8f5 and #e2efe7, hairlines #d3e2d9, green-black text #06180e, sage secondary #456052, deep green #007a3d for the one primary action and "I can see you", dark amber #9a4f00 only for pain and warnings, white backing for labels over the camera picture. Bricolage Grotesque, extrabold tight headings, "wii" plus green "pt" wordmark, 18 to 24px rounded bordered cards, solid green primary button with white text.
 
 STORY: The person sees what today is, presses Start once, and is talked through three steps. They believe the app because it says plainly what it can see and hear, and when it cannot.
 
