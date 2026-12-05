@@ -425,7 +425,8 @@
             <span class="words">
               <strong>Let the coach look when I ask</strong>
               <span>
-                When on, asking “what can you see?” sends one still photo from your camera to the coach service. No
+                When on, asking the coach how you look, such as “is this too high?”, sends one still photo from your
+                camera to the coach service. No
                 other photo is sent, and never video.
               </span>
             </span>
@@ -486,7 +487,7 @@
               <dt><Icon name="eye" size={22} />Camera</dt>
               <dd>
                 The picture stays on this device{settings.talkWithCoach && settings.allowPhoto
-                  ? ", except one still photo each time you ask the coach what it can see."
+                  ? ", except one still photo each time you ask the coach how you look."
                   : "."}
               </dd>
             </div>
