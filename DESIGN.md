@@ -89,7 +89,7 @@ caption is the largest text on the session screen because it is read from a dist
 ## Layout
 
 Home, Settings and the finish screen share a 66rem frame, flat on the ground colour and scaled up on
-very wide screens. Home is one screen that never scrolls: "WPT" at display size, Start and the two-row camera and
+very wide screens. Home is one screen that never scrolls: the "wiipt" wordmark at display size, Start and the two-row camera and
 microphone disclosure on the left, the diary on the right (below on a phone): seven day cells (filled
 with a tick for a finished session, outlined with a bar for a stopped one) and the session list,
 which scrolls inside itself when it is long. Settings is a 44rem column in the same frame. The

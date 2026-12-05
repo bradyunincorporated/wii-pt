@@ -254,6 +254,7 @@ h2 {
 }
 
 .fit .top {
+  justify-content: flex-end;
   flex: none;
   width: 100%;
 }
@@ -279,6 +280,11 @@ h2 {
   font-size: clamp(3.4rem, 13vh, 6rem);
   line-height: 0.95;
   letter-spacing: -0.04em;
+}
+
+.hero h1 b {
+  color: var(--ac);
+  font-weight: inherit;
 }
 
 .hero .start {
